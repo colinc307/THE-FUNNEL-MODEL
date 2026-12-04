@@ -396,7 +396,7 @@ def make_handler(hub: Hub, password: str | None = None, allow_screenshot: bool =
                             js, seen = hub.state_json, hub.version
                         self.wfile.write(b"data: " + js + b"\n\n")
                         self.wfile.flush()
-                except (BrokenPipeError, ConnectionResetError):
+                except (ConnectionError, OSError):  # client went away (incl. WinError 10053 on Windows)
                     return
             return self._send(404, b'{"error":"not found"}')
 
