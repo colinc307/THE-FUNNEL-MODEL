@@ -78,7 +78,7 @@ def compute_features(snaps: pd.DataFrame) -> pd.DataFrame:
     df["hour_et"] = hours
     df["tod_sin"] = np.sin(2 * np.pi * hours / 24.0)
     df["tod_cos"] = np.cos(2 * np.pi * hours / 24.0)
-    df["dow"] = local.dt.dayofweek
+    df["dow"] = local.dt.day_of_week
 
     # Volatility for the baseline: 5m, falling back to 15m, then 1m, then a typical value.
     sigma = df["vol_5m"].fillna(df["vol_15m"]).fillna(df["vol_1m"])
