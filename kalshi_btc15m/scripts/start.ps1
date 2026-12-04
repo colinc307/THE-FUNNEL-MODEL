@@ -26,7 +26,8 @@ if (-not $python) { $python = (Get-Command python -ErrorAction Stop).Source }
 
 function Get-Btc15m([string]$name) {
     Get-CimInstance Win32_Process -Filter "Name LIKE 'python%'" |
-        Where-Object { $_.CommandLine -match "-m btc15m $name(\s|$)" }
+        # matches both `python -m btc15m <name>` and the `btc15m <name>` command (btc15m.exe launcher)
+        Where-Object { $_.CommandLine -match "btc15m(\.exe)?`"?\s+$name(\s|$)" }
 }
 
 if ($Stop) {
@@ -40,8 +41,13 @@ if ($Stop) {
 }
 
 Write-Host "filling any downtime gap (log: data\backfill.log)..."
-& $python -m btc15m backfill --days 2 *>> (Join-Path $root "data\backfill.log")
-if ($LASTEXITCODE -ne 0) { Write-Host "gap backfill failed (continuing)" }
+# Start-Process does the redirection: in Windows PowerShell 5.1, redirecting a program's stderr with
+# *>> turns every log line into an error record, which $ErrorActionPreference = "Stop" treats as fatal.
+$bf = Start-Process -FilePath $python -ArgumentList @("-m", "btc15m", "backfill", "--days", "2") `
+    -WorkingDirectory $root -NoNewWindow -Wait -PassThru `
+    -RedirectStandardOutput (Join-Path $root "data\backfill.out.log") `
+    -RedirectStandardError (Join-Path $root "data\backfill.log")
+if ($bf.ExitCode -ne 0) { Write-Host "gap backfill failed (continuing; see data\backfill.log)" }
 
 function Start-Btc15m([string]$name, [string[]]$extra = @()) {
     if (Get-Btc15m $name) { Write-Host "$name already running"; return }
