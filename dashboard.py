@@ -57,7 +57,7 @@ else:
             y=alt.Y("price:Q", title="USD", scale=alt.Scale(zero=False)),
             color=alt.Color("series:N", title=None),
             strokeDash=alt.StrokeDash("series:N", legend=None)),
-        use_container_width=True)
+        width="stretch")
 
 left_col, right_col = st.columns(2)
 with left_col:
