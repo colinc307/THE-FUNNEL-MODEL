@@ -66,6 +66,15 @@ Updates every second over Server-Sent Events. Panels:
   wins 81% of the time at an average price of 81¢, and loses 1.6¢ per contract after fees
   (95% CI −2.5 to −0.6¢). At 85% confidence: wins 88%, still −1.0¢. Confident calls are right
   most of the time, but the price already charges for that.
+* **Model mode** (`BTC15M_SIGNAL_MODE=model` in `.env`): the direction comes from the models that
+  never see the Kalshi price (Brownian baseline, calibrated baseline, LightGBM without the market)
+  plus **price action**: supply zones (swing highs) and demand zones (swing lows) from 1-minute bars,
+  merged into levels with a touch count, and breakouts (a 1-minute close through a zone). A BUY YES is
+  blocked while an unbroken supply zone sits between price and the target, unless price just broke
+  supply upward (mirror image for NO). Edge after fees against the ask is still required: whatever
+  the model says, you pay Kalshi's price. Needs `btc15m train` (2+ market-free estimates). The zones
+  are drawn on the live chart, and they are also model features, so `btc15m train` reports whether
+  they improve out-of-sample accuracy (there is little published evidence that they do at 15 minutes).
 * **Pressure meter**: taker buy vs sell share over 30 s / 60 s / 5 min, and the Kalshi book.
 * **Live chart**: BTC vs target with the settlement minute shaded and 5 s order-flow bars;
   a second chart shows P(UP) from the Kalshi price and the experimental model through the window.

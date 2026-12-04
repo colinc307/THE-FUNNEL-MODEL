@@ -185,6 +185,7 @@ class StateBuilder:
             "SELECT COUNT(DISTINCT p.ticker) FROM predictions p JOIN markets m USING(ticker) "
             "WHERE m.result IS NOT NULL").fetchone()[0]
         self._slow = {
+            "zones": self.zones(now),
             "recent": recent,
             "record": {
                 "windows_scored": n_live,
@@ -196,6 +197,25 @@ class StateBuilder:
         }
         self._slow_ts = now
         return self._slow
+
+    # ----- supply / demand zones for the chart -----
+    def zones(self, now: float) -> dict:
+        from . import zones
+        from .features import live_spot_minutes
+        try:
+            bars = live_spot_minutes(self.conn, since=now - 4 * 3600)
+            if bars.empty:
+                return {}
+            st, supply, demand = zones.scan(bars)
+            last = st.iloc[-1]
+            z = lambda zs: [{"lo": round(x["lo"], 2), "hi": round(x["hi"], 2), "touches": x["touches"]} for x in zs]
+            brk = lambda lv, ts: None if not (math.isfinite(lv) and math.isfinite(ts)) else {"level": lv, "ts": ts}
+            return {"supply": z(supply), "demand": z(demand),
+                    "brk_up": brk(last["brk_up_level"], last["brk_up_ts"]),
+                    "brk_dn": brk(last["brk_dn_level"], last["brk_dn_ts"])}
+        except Exception:  # noqa: BLE001 - zones are decoration; never break the page
+            log.exception("zones failed")
+            return {}
 
     # ----- the whole state -----
     def build(self) -> dict:

@@ -23,6 +23,15 @@ from .recorder import fmt_left, setup_logging
 
 log = logging.getLogger("btc15m.predict")
 
+def _f(v):
+    """float or None (NaN / missing -> None) for storing in SQLite."""
+    try:
+        v = float(v)
+    except (TypeError, ValueError):
+        return None
+    return v if math.isfinite(v) else None
+
+
 GRADE_CUTS = [("A", 0.55), ("B", 0.30), ("C", 0.12)]
 
 
@@ -158,6 +167,11 @@ class Predictor:
             "book_imb": float(x["book_imb"]) if np.isfinite(x.get("book_imb", np.nan)) else None,
             "kalshi_imb": float(x["kalshi_imb"]) if np.isfinite(x.get("kalshi_imb", np.nan)) else None,
             "n_feeds": n_feeds, "ood": ",".join(ood) or None,
+            # market-free view: models that never see the Kalshi price, then the baseline
+            "p_model": get("p_lgbm_nomkt") if get("p_lgbm_nomkt") is not None else p_base,
+            **{k: _f(x.get(k)) for k in ("spot", "strike", "res_level", "sup_level", "res_touches",
+                                         "sup_touches", "z_res", "z_sup", "brk_up_level",
+                                         "brk_dn_level", "brk_up_ago", "brk_dn_ago")},
         }
         from .signal import evaluate as eval_signal
         hist = self.recent_candidates.setdefault(out["ticker"], [])

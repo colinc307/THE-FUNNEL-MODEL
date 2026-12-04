@@ -142,7 +142,7 @@ footer{color:var(--faint);font-size:12px;text-align:center;padding:0 20px 30px}
 
   <!-- SIGNAL -->
   <section class="card c4" aria-labelledby="h-signal">
-    <h2 id="h-signal">Trade signal <small>BUY only with a proven edge after fees</small></h2>
+    <h2 id="h-signal">Trade signal <small id="sigMode">BUY only with a proven edge after fees</small></h2>
     <div class="signal" id="sigBox">
       <div class="big" id="sigAction">WAITING</div>
       <div class="sub" id="sigReason">-</div>
@@ -177,6 +177,8 @@ footer{color:var(--faint);font-size:12px;text-align:center;padding:0 20px 30px}
       <span><i style="background:var(--blue)"></i>BTC composite (mean of 3 exchanges)</span>
       <span><i class="dash"></i>Target (YES if 60 s average at or above)</span>
       <span><i class="sq" style="background:rgba(251,179,21,.25)"></i>Settlement minute</span>
+      <span><i class="sq" style="background:rgba(235,98,99,.35)"></i>Supply zone (×touches)</span>
+      <span><i class="sq" style="background:rgba(10,172,35,.35)"></i>Demand zone</span>
       <span><i class="sq" style="background:var(--up)"></i>Taker buys (5 s)</span>
       <span><i class="sq" style="background:var(--down)"></i>Taker sells (5 s)</span>
     </div>
@@ -351,6 +353,9 @@ function render(){
   if(sp && sp.settle_avg_so_far!=null) $('expLean').textContent += ` Settlement minute: running average ${fmtUsd(sp.settle_avg_so_far)} over ${sp.settle_avg_n}s.`;
 
   // signal
+  const mode=(S.rules||{}).signal_mode;
+  $('sigMode').textContent = mode==='model' ? 'model + price action (zones), edge after fees vs the ask'
+    : mode==='confidence' ? 'BUY when confident of the direction' : 'BUY only with a proven edge after fees';
   const a = sig ? sig.action : 'WAITING';
   $('sigAction').textContent = a==='BUY YES' ? '▲ BUY YES' : a==='BUY NO' ? '▼ BUY NO' : '⏸ WAITING';
   $('sigBox').className = 'signal '+(a==='BUY YES'?'buyyes':a==='BUY NO'?'buyno':'');
@@ -483,9 +488,18 @@ function drawPrice(){
   const X = t => P.L + (t-t0)/(t1-t0)*(w-P.L-P.R);
   const pts = H.price; const vals = pts.map(p=>p[1]); if(H.strike) vals.push(H.strike);
   if(!vals.length) return;
+  // nearest supply above / demand below join the visible range when they are close (within 0.6%)
+  const Z=(S&&S.zones)||{}, last=pts.length?pts[pts.length-1][1]:H.strike;
+  const near=(Z.supply||[]).concat(Z.demand||[]).filter(z=>last&&Math.abs((z.lo+z.hi)/2-last)/last<0.006);
+  for(const z of near){ vals.push(z.lo, z.hi); }
   let lo=Math.min(...vals), hi=Math.max(...vals); const pad=Math.max((hi-lo)*0.12, 5); lo-=pad; hi+=pad;
   const Y = v => P.T + (hi-v)/(hi-lo)*ph;
   ctx.font='11px ui-monospace,monospace'; ctx.textBaseline='middle';
+  // supply (red) / demand (green) zones, label = touches
+  for(const [list,fill,col,name] of [[Z.supply||[],'rgba(235,98,99,.13)',C.down,'supply'],[Z.demand||[],'rgba(10,172,35,.13)',C.up,'demand']]){
+    for(const z of list){ if(z.hi<lo||z.lo>hi) continue; const y1=Y(Math.min(z.hi,hi)), y2=Y(Math.max(z.lo,lo));
+      ctx.fillStyle=fill; ctx.fillRect(P.L,y1,w-P.L-P.R,Math.max(2,y2-y1));
+      ctx.fillStyle=col; ctx.textAlign='right'; ctx.fillText(`${name} ${Math.round(z.lo).toLocaleString('en-US')}${z.touches>1?' ×'+z.touches:''}`, X(t1-60)-6, (y1+y2)/2); } }
   // grid
   for(const v of niceTicks(lo,hi,5)){ ctx.strokeStyle=C.grid; ctx.lineWidth=1; ctx.beginPath(); ctx.moveTo(P.L,Y(v)+.5); ctx.lineTo(w-P.R,Y(v)+.5); ctx.stroke();
     ctx.fillStyle=C.faint; ctx.textAlign='right'; ctx.fillText(Math.round(v).toLocaleString('en-US'), P.L-8, Y(v)); }

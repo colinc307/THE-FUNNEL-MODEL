@@ -153,6 +153,20 @@ MIGRATIONS = [
     ("predictions", "ood", "TEXT"),
     ("predictions", "signal", "TEXT"),          # YES / NO / WAIT
     ("predictions", "signal_reason", "TEXT"),
+    # price action (btc15m/zones.py) and the market-free model probability, for the "model" signal mode
+    ("predictions", "spot", "REAL"),
+    ("predictions", "strike", "REAL"),
+    ("predictions", "p_model", "REAL"),
+    ("predictions", "res_level", "REAL"),
+    ("predictions", "sup_level", "REAL"),
+    ("predictions", "res_touches", "REAL"),
+    ("predictions", "sup_touches", "REAL"),
+    ("predictions", "z_res", "REAL"),
+    ("predictions", "z_sup", "REAL"),
+    ("predictions", "brk_up_level", "REAL"),
+    ("predictions", "brk_dn_level", "REAL"),
+    ("predictions", "brk_up_ago", "REAL"),
+    ("predictions", "brk_dn_ago", "REAL"),
 ]
 
 

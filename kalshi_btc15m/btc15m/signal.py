@@ -10,9 +10,13 @@ evaluated (missing data) counts as failed. The first failed check is the reason 
 from __future__ import annotations
 
 import math
+
+import numpy as np
 from dataclasses import dataclass
 
 from .config import Settings
+from .fees import edge_after_fee
+from .zones import price_action
 
 
 @dataclass
@@ -34,13 +38,20 @@ def evaluate(pred: dict, s: Settings, champion: str, n_total_feeds: int,
              recent_sides: list[str | None] | None = None) -> dict:
     """pred: a predictions row (dict). recent_sides: signal-side candidates of the previous
     snapshots in the same window, newest last ("YES"/"NO"/None)."""
-    p = pred.get("p_champion")
+    model_mode = s.signal_mode == "model"
+    edge_mode = s.signal_mode == "edge"
+    # model mode: direction from the market-free models (+ price action), not from the Kalshi price
+    p = pred.get("p_model") if model_mode else pred.get("p_champion")
+    if model_mode and not _ok(p):
+        p = pred.get("p_base")
     side = None if not _ok(p) else ("YES" if p >= 0.5 else "NO")
     p_side = None if side is None else (p if side == "YES" else 1 - p)
     ask = pred.get("yes_ask") if side == "YES" else pred.get("no_ask") if side == "NO" else None
-    edge = pred.get("edge_yes") if side == "YES" else pred.get("edge_no") if side == "NO" else None
+    if model_mode:   # what buying at the ask is worth if the market-free model is right
+        edge = edge_after_fee(p_side, ask, coef=s.taker_fee_coef) if _ok(p_side) else None
+    else:
+        edge = pred.get("edge_yes") if side == "YES" else pred.get("edge_no") if side == "NO" else None
     checks: list[Check] = []
-    edge_mode = s.signal_mode == "edge"
 
     proven = champion not in (None, "market")
     checks.append(Check("Proven edge", proven or not s.signal_require_proven_edge,
@@ -63,19 +74,33 @@ def evaluate(pred: dict, s: Settings, champion: str, n_total_feeds: int,
     checks.append(Check("Confidence", _ok(p_side) and p_side >= s.signal_min_confidence,
                         f"{'UP' if side == 'YES' else 'DOWN'} {p_side * 100:.0f}% (need "
                         f"{s.signal_min_confidence * 100:.0f}%)" if _ok(p_side) else "n/a"))
-    checks.append(Check("Confidence grade A", g == "A", f"grade {g}"))
-    ests = [pred.get(k) for k in ("p_market", "p_base", "p_lr", "p_lgbm_resid")]
-    ests = [e for e in ests if _ok(e)]
-    same = side is not None and len(ests) >= 3 and all((e >= 0.5) == (side == "YES") for e in ests)
-    dis = pred.get("disagreement")
-    agree = same and _ok(dis) and dis <= s.signal_max_disagreement
-    checks.append(Check("Models agree", agree, f"{len(ests)} estimates, spread {dis:.3f}" if _ok(dis)
-                        else "n/a"))
+    checks.append(Check("Confidence grade A", g == "A", f"grade {g}" + (" (info: graded against the market)"
+                                                                       if model_mode else ""), gate=not model_mode))
+    if model_mode:   # only the models that never see the Kalshi price
+        names = ("p_base", "p_baseline_cal", "p_lgbm_nomkt")
+        ests = [e for e in (pred.get(k) for k in names) if _ok(e)]
+        dis = float(np.std(ests)) if len(ests) > 1 else None
+        same = side is not None and len(ests) >= 2 and all((e >= 0.5) == (side == "YES") for e in ests)
+        agree = same and _ok(dis) and dis <= s.signal_max_disagreement
+        detail = (f"{len(ests)} market-free estimates, spread {dis:.3f}" if _ok(dis) else
+                  f"{len(ests)} market-free estimate(s): needs 2+ (run `btc15m train`)")
+    else:
+        ests = [pred.get(k) for k in ("p_market", "p_base", "p_lr", "p_lgbm_resid")]
+        ests = [e for e in ests if _ok(e)]
+        same = side is not None and len(ests) >= 3 and all((e >= 0.5) == (side == "YES") for e in ests)
+        dis = pred.get("disagreement")
+        agree = same and _ok(dis) and dis <= s.signal_max_disagreement
+        detail = f"{len(ests)} estimates, spread {dis:.3f}" if _ok(dis) else "n/a"
+    checks.append(Check("Models agree", agree, detail))
+    pa_ok, pa_detail = price_action(side, pred.get("spot"), pred.get("strike"), pred.get("res_level"),
+                                    pred.get("sup_level"), pred.get("brk_up_ago"), pred.get("brk_dn_ago"),
+                                    pred.get("brk_up_level"), pred.get("brk_dn_level"))
+    checks.append(Check("Price action (zones)", pa_ok, pa_detail, gate=model_mode))
     checks.append(Check("Price worth paying", _ok(ask) and ask <= s.signal_max_price,
                         f"{side} ask {ask * 100:.1f}c (max {s.signal_max_price * 100:.0f}c)" if _ok(ask) else "no quote"))
     checks.append(Check("Edge after fees", _ok(edge) and edge >= s.signal_min_edge,
-                        f"{edge * 100:+.1f}c per contract" + (f" (need +{s.signal_min_edge * 100:.0f}c)" if edge_mode else "")
-                        if _ok(edge) else "no quote", gate=edge_mode))
+                        f"{edge * 100:+.1f}c per contract" + (f" (need +{s.signal_min_edge * 100:.0f}c)" if edge_mode or model_mode else "")
+                        if _ok(edge) else "no quote", gate=edge_mode or model_mode))
     b1 = pred.get("buyers_1m")
     if _ok(b1) and side:
         against = (side == "YES" and b1 < 0.40) or (side == "NO" and b1 > 0.60)

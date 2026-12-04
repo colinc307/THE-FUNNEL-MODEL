@@ -1,4 +1,6 @@
 import json
+
+import pytest
 import threading
 import urllib.request
 
@@ -14,7 +16,7 @@ def test_signal_fires_only_when_everything_passes():
     assert Settings().signal_mode == "edge"                                              # default
     e = Settings()
     sig = evaluate(GOOD, e, "lgbm_resid", 3, ["YES", "YES"])
-    assert sig["action"] == "BUY YES" and all(c["ok"] for c in sig["checks"])
+    assert sig["action"] == "BUY YES" and all(c["ok"] for c in sig["checks"] if c["gate"])
     # default edge mode: a negative edge or no proven model blocks the BUY
     assert evaluate({**GOOD, "edge_yes": -0.02}, e, "lgbm_resid", 3, ["YES", "YES"])["action"] == "WAITING"
     # confidence mode: no proven edge / negative edge are shown but do not block
@@ -46,3 +48,27 @@ def test_web_serves_state(tmp_path):
     assert st["signal"]["action"] == "WAITING" and st["paper_only"] is True
     assert b"Funnel Model" in urllib.request.urlopen(base + "/").read()
     srv.shutdown()
+
+
+MODEL_GOOD = {**GOOD, "p_model": 0.80, "p_base": 0.80, "p_baseline_cal": 0.79, "p_lgbm_nomkt": 0.81,
+              "p_market": 0.40, "grade": "C", "spot": 100.0, "strike": 99.0,
+              "res_level": 101.0, "sup_level": 99.5, "brk_up_ago": None, "brk_dn_ago": None}
+
+
+def test_model_mode():
+    m = Settings(signal_mode="model", signal_min_edge=0.02, signal_min_confidence=0.70)
+    sig = evaluate(MODEL_GOOD, m, "market", 3, ["YES", "YES"])
+    # judged on the market-free models even though the Kalshi price says 40% and grade is C
+    assert sig["action"] == "BUY YES", sig["reason"]
+    assert sig["edge"] == pytest.approx(0.80 - 0.70 - 0.0147)        # ceil(0.07*100*.7*.3)=1.47c
+    # supply zone between price and target, not broken -> blocked
+    blocked = {**MODEL_GOOD, "spot": 98.0, "res_level": 98.5}
+    assert evaluate(blocked, m, "market", 3, ["YES", "YES"])["action"] == "WAITING"
+    # ...unless price just broke supply upward
+    broke = {**blocked, "brk_up_ago": 120, "brk_up_level": 97.9}
+    assert evaluate(broke, m, "market", 3, ["YES", "YES"])["action"] == "BUY YES"
+    # only one market-free estimate (no trained model) -> models-agree fails
+    one = {**MODEL_GOOD, "p_baseline_cal": None, "p_lgbm_nomkt": None}
+    assert evaluate(one, m, "market", 3, ["YES", "YES"])["action"] == "WAITING"
+    # still needs edge vs the price you pay
+    assert evaluate({**MODEL_GOOD, "yes_ask": 0.79}, m, "market", 3, ["YES", "YES"])["action"] == "WAITING"

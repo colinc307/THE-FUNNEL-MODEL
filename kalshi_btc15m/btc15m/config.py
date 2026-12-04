@@ -54,6 +54,9 @@ class Settings:
     signal_mode: str = "edge"             # "edge": BUY only with a proven model edge AND a positive
                                           #   edge after fees, on top of every confidence check
                                           # "confidence": confidence checks only (BTC15M_SIGNAL_MODE=confidence)
+                                          # "model": direction from the models that do NOT use the Kalshi
+                                          #   price (baseline / lgbm_nomkt) + supply/demand price action,
+                                          #   still requiring edge after fees vs the price you would pay
     signal_min_confidence: float = 0.75   # P(side) needed for a BUY in confidence mode
     signal_max_price: float = 0.92        # never pay more than this: at 95c a loss wipes 19 wins
     signal_min_edge: float = 0.04         # $/contract expected profit after fee (edge mode)
