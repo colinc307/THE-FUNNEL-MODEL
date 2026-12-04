@@ -1,0 +1,95 @@
+"""Central settings. Override any field with an env var BTC15M_<FIELD> (upper case)."""
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass, field, fields
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+
+
+def load_dotenv(path: Path) -> None:
+    """Read KEY=VALUE lines from a .env file into os.environ (existing variables win)."""
+    try:
+        lines = Path(path).read_text().splitlines()
+    except OSError:
+        return
+    for line in lines:
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        k, v = line.split("=", 1)
+        os.environ.setdefault(k.strip(), v.strip().strip('"').strip("'"))
+
+
+@dataclass
+class Settings:
+    # Storage
+    db_path: str = str(ROOT / "data" / "btc15m.sqlite")
+
+    # Kalshi (public, read-only)
+    kalshi_base_url: str = "https://api.elections.kalshi.com/trade-api/v2"
+    series_ticker: str = "KXBTC15M"
+    book_levels_stored: int = 10          # top-N levels per side kept in each snapshot
+
+    # Recorder timing
+    snapshot_interval_s: float = 5.0      # Kalshi market snapshot cadence
+    spot_interval_s: float = 1.0          # exchange spot sampling cadence
+    settle_poll_s: float = 5.0            # how often to poll closed markets for results
+
+    # Exchange feeds
+    feed_stale_after_s: float = 10.0      # no message for this long => feed considered down
+    rest_fallback_after_s: float = 3.0    # use REST polling when WS has been quiet this long
+    reconnect_min_s: float = 1.0
+    reconnect_max_s: float = 60.0
+
+    # Settlement approximation (Kalshi averages 60 one-second BRTI prints before close)
+    settle_avg_window_s: int = 60
+
+    # Fees (Phase 3). Coefficient from CFTC filing / series fee_type "quadratic", multiplier 1.
+    taker_fee_coef: float = 0.07
+    maker_fee_coef: float = 0.0
+
+    # Live trade signal (advisory, paper only). WAITING unless every check passes.
+    signal_mode: str = "edge"             # "edge": BUY only with a proven model edge AND a positive
+                                          #   edge after fees, on top of every confidence check
+                                          # "confidence": confidence checks only (BTC15M_SIGNAL_MODE=confidence)
+    signal_min_confidence: float = 0.75   # P(side) needed for a BUY in confidence mode
+    signal_max_price: float = 0.92        # never pay more than this: at 95c a loss wipes 19 wins
+    signal_min_edge: float = 0.04         # $/contract expected profit after fee (edge mode)
+    signal_min_secs_left: float = 90      # final 90 s: our spot proxy vs BRTI error dominates
+    signal_max_secs_left: float = 840
+    signal_max_spread: float = 0.04
+    signal_max_disagreement: float = 0.05
+    signal_confirmations: int = 3         # consecutive snapshots agreeing before signalling
+    signal_require_proven_edge: bool = True   # model must beat the market out-of-sample
+
+    # TradingView chart on the Streamlit dashboard (env BTC15M_TV_SYMBOL etc., or the .env file)
+    tv_symbol: str = "COINBASE:BTCUSD"
+    tv_interval: str = "1"                       # minutes, or D / W
+    tv_timezone: str = "America/New_York"
+    tv_studies: tuple[str, ...] = ("Volume", "VWAP", "RSI")
+
+    sources: tuple[str, ...] = field(default=("coinbase", "kraken", "bitstamp"))
+
+    @classmethod
+    def load(cls) -> "Settings":
+        load_dotenv(ROOT / ".env")
+        s = cls()
+        for f in fields(cls):
+            raw = os.environ.get(f"BTC15M_{f.name.upper()}")
+            if raw is None:
+                continue
+            cur = getattr(s, f.name)
+            if isinstance(cur, bool):
+                val = raw.lower() in ("1", "true", "yes")
+            elif isinstance(cur, int):
+                val = int(raw)
+            elif isinstance(cur, float):
+                val = float(raw)
+            elif isinstance(cur, tuple):
+                val = tuple(x.strip() for x in raw.split(",") if x.strip())
+            else:
+                val = raw
+            setattr(s, f.name, val)
+        return s

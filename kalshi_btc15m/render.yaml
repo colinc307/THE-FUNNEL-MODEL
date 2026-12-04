@@ -1,0 +1,14 @@
+# Render Blueprint: always-on web service with a 2 GB persistent disk for the database.
+services:
+  - type: web
+    name: funnel-model
+    runtime: docker
+    plan: starter            # always on (free plans sleep, which would stop recording)
+    healthCheckPath: /api/state
+    disk:
+      name: data
+      mountPath: /data
+      sizeGB: 2
+    envVars:
+      - key: BTC15M_WEB_PASSWORD
+        sync: false          # Render asks you for it on first deploy

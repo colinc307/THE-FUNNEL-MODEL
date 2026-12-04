@@ -1,0 +1,4 @@
+# Streamlit dashboard + the btc15m package (recorder, models, paper trading).
+#   pip install -r requirements.txt
+#   streamlit run dashboard.py
+-e .[model,dashboard]

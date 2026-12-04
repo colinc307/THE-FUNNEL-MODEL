@@ -1,0 +1,603 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Funnel Model · live</title>
+<style>
+:root{
+  --bg:#111214; --panel:#191919; --panel2:#202124; --line:#2c2d31; --grid:#26272b;
+  --text:#efefef; --muted:#9c9c9c; --faint:#6b6d72;
+  --up:#0aac23; --down:#eb6263; --wait:#fbb315; --blue:#338ced; --orange:#e76624; --violet:#9887ef;
+  --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--bg);color:var(--text);font:14px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+.num{font-family:var(--mono);font-variant-numeric:tabular-nums}
+header{display:flex;align-items:center;gap:16px;flex-wrap:wrap;padding:12px 20px;border-bottom:1px solid var(--line);background:#141518;position:sticky;top:0;z-index:5}
+.brand{font-weight:800;letter-spacing:.02em;font-size:16px}
+.brand b{color:var(--wait)}
+.pill{border:1px solid var(--line);border-radius:999px;padding:3px 10px;font-size:12px;color:var(--muted);white-space:nowrap}
+.pill.ok{color:var(--up);border-color:#1d4a26}.pill.bad{color:var(--down);border-color:#5a2a2b}.pill.warn{color:var(--wait);border-color:#5a4615}
+.spacer{flex:1}
+main{padding:16px 20px 40px;display:grid;gap:16px;grid-template-columns:repeat(12,1fr);max-width:1500px;margin:0 auto}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:16px;min-width:0}
+.card h2{margin:0 0 12px;font-size:12px;letter-spacing:.09em;text-transform:uppercase;color:var(--muted);font-weight:700;display:flex;justify-content:space-between;gap:8px}
+.card h2 small{text-transform:none;letter-spacing:0;font-weight:500;color:var(--faint)}
+.c4{grid-column:span 4}.c8{grid-column:span 8}.c12{grid-column:span 12}.c6{grid-column:span 6}
+@media (max-width:1100px){.c4,.c6,.c8{grid-column:span 12}}
+.big{font-size:40px;font-weight:800;line-height:1.05;letter-spacing:-.01em}
+.sub{color:var(--muted);font-size:13px}
+.row{display:flex;justify-content:space-between;gap:12px;padding:5px 0;border-bottom:1px dashed var(--grid)}
+.row:last-child{border-bottom:0}.row span:first-child{color:var(--muted)}
+.up{color:var(--up)}.down{color:var(--down)}.wait{color:var(--wait)}.muted{color:var(--muted)}
+/* oracle */
+.oracle{display:grid;grid-template-columns:auto 1fr;gap:16px;align-items:center}
+.ring{width:118px;height:118px}
+.tiles{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:12px}
+.tile{background:var(--panel2);border-radius:8px;padding:8px 10px}
+.tile .k{font-size:11px;color:var(--muted);text-transform:uppercase;letter-spacing:.06em}
+.tile .v{font-size:17px;font-weight:700}
+/* signal */
+.signal{border-radius:10px;padding:16px;text-align:center;border:2px solid var(--wait);background:#221d0f}
+.signal.buyyes{border-color:var(--up);background:#0f2414}.signal.buyno{border-color:var(--down);background:#2a1415}
+.signal .big{font-size:34px}
+.checks{list-style:none;margin:12px 0 0;padding:0;font-size:13px}
+.checks li{display:flex;gap:8px;padding:4px 0;border-bottom:1px dashed var(--grid)}
+.checks li:last-child{border-bottom:0}
+.checks .ic{width:18px;flex:none;font-weight:800}
+.checks .d{color:var(--muted);margin-left:auto;text-align:right}
+/* pressure */
+.meter{position:relative;height:22px;border-radius:6px;overflow:hidden;background:var(--panel2);display:flex;gap:2px}
+.meter i{display:block;height:100%}
+.meter .b{background:var(--up)}.meter .s{background:var(--down)}
+.meter::after{content:"";position:absolute;left:50%;top:-2px;bottom:-2px;width:2px;background:var(--text);opacity:.6}
+.mrow{margin:10px 0 14px}.mrow .lbl{display:flex;justify-content:space-between;font-size:12px;color:var(--muted);margin-bottom:4px}
+.gauge{width:100%;height:140px}
+/* charts */
+.chartwrap{position:relative}
+canvas.chart{width:100%;display:block}
+.tip{position:absolute;pointer-events:none;background:#0b0c0e;border:1px solid var(--line);border-radius:8px;padding:8px 10px;font-size:12px;display:none;white-space:nowrap;z-index:3;box-shadow:0 6px 20px rgba(0,0,0,.4)}
+.legend{display:flex;gap:16px;flex-wrap:wrap;font-size:12px;color:var(--muted);margin-top:8px}
+.legend i{display:inline-block;width:14px;height:3px;border-radius:2px;vertical-align:middle;margin-right:6px}
+.legend i.dash{background:repeating-linear-gradient(90deg,var(--muted) 0 4px,transparent 4px 7px)}
+.legend i.sq{height:10px;width:10px}
+table{width:100%;border-collapse:collapse;font-size:13px}
+th{color:var(--muted);font-weight:600;text-align:left;font-size:11px;text-transform:uppercase;letter-spacing:.05em;padding:6px 6px;border-bottom:1px solid var(--line)}
+td{padding:6px;border-bottom:1px dashed var(--grid)}
+td.r,th.r{text-align:right}
+.grade{display:inline-block;min-width:26px;text-align:center;border-radius:6px;padding:1px 6px;font-weight:800;background:var(--panel2)}
+.gA{color:var(--up)}.gB{color:#84b9f3}.gC{color:var(--wait)}.gD{color:var(--muted)}
+.drop{display:block;border:2px dashed var(--line);border-radius:10px;padding:22px;text-align:center;color:var(--muted);cursor:pointer}
+.drop.over{border-color:var(--blue);color:var(--text)}
+.analysis{white-space:pre-wrap;font-size:13px;margin-top:12px;max-height:340px;overflow:auto}
+.note{font-size:12px;color:var(--faint);margin-top:10px}
+/* summary strip */
+.strip{display:grid;grid-template-columns:repeat(4,1fr);gap:0;padding:0;overflow:hidden}
+.strip>div{padding:14px 18px;border-right:1px solid var(--line)}.strip>div:last-child{border-right:0}
+.strip .k{font-size:12px;color:var(--muted)}
+.strip .v{font-size:26px;font-weight:800;letter-spacing:-.01em;margin-top:2px}
+@media (max-width:800px){.strip{grid-template-columns:1fr 1fr}.strip>div:nth-child(2){border-right:0}.strip>div:nth-child(-n+2){border-bottom:1px solid var(--line)}}
+/* pressure headline */
+.phead{display:flex;justify-content:space-between;align-items:flex-end;gap:10px;background:var(--panel2);border-radius:10px;padding:14px 14px 12px}
+.phead .k{font-size:11px;letter-spacing:.09em;text-transform:uppercase;color:var(--muted)}
+.plabel{font-size:24px;font-weight:800;margin-top:4px}
+.pbig{font-family:var(--mono);font-size:44px;font-weight:800;line-height:1}
+.pbig small{font-size:14px;font-weight:600;margin-left:2px}
+.meter.big{height:12px;border-radius:6px;margin:12px 0 10px}
+.pnums{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;margin-bottom:12px}
+.pnums .k{font-size:11px;color:var(--muted)}.pnums .v{font-family:var(--mono);font-size:18px;font-weight:700}
+.pnums div:last-child{text-align:right}
+/* order flow */
+.flowgrid{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr);gap:16px}
+@media (max-width:900px){.flowgrid{grid-template-columns:1fr}}
+.tape td{font-family:var(--mono);font-size:12px;padding:4px 6px}
+footer{color:var(--faint);font-size:12px;text-align:center;padding:0 20px 30px}
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">Funnel Model <b>live</b></div>
+  <span class="pill" id="ticker">-</span>
+  <span class="pill num" id="countdown">--:--</span>
+  <span class="pill" id="feedsPill">feeds -</span>
+  <span class="pill warn">PAPER ONLY · advisory</span>
+  <div class="spacer"></div>
+  <span class="pill" id="conn">connecting…</span>
+</header>
+
+<main>
+  <!-- SUMMARY STRIP -->
+  <section class="card c12 strip" aria-label="summary">
+    <div><div class="k">15m early lean</div><div class="v" id="stripLean">—</div></div>
+    <div><div class="k">Setup confirmation</div><div class="v" id="stripSetup">—</div></div>
+    <div><div class="k">Market pressure · 60 s</div><div class="v" id="stripPress">—</div></div>
+    <div><div class="k">Time left in window</div><div class="v num" id="stripTime">—</div></div>
+  </section>
+
+  <!-- ORACLE -->
+  <section class="card c4" aria-labelledby="h-oracle">
+    <h2 id="h-oracle">BTC 15m Oracle <small id="oracleSrc">market-implied</small></h2>
+    <div class="oracle">
+      <svg class="ring" viewBox="0 0 120 120" role="img" aria-label="probability of UP">
+        <circle cx="60" cy="60" r="50" fill="none" stroke="#2c2d31" stroke-width="12"/>
+        <circle id="ringArc" cx="60" cy="60" r="50" fill="none" stroke="#0aac23" stroke-width="12" stroke-linecap="round"
+                stroke-dasharray="0 314" transform="rotate(-90 60 60)"/>
+        <text id="ringTxt" x="60" y="58" text-anchor="middle" fill="#efefef" font-size="24" font-weight="800" font-family="ui-monospace,monospace">--</text>
+        <text x="60" y="78" text-anchor="middle" fill="#9c9c9c" font-size="11">P(UP)</text>
+      </svg>
+      <div>
+        <div class="big" id="leanLabel">--</div>
+        <div class="sub" id="leanSub">waiting for data</div>
+      </div>
+    </div>
+    <div class="tiles">
+      <div class="tile"><div class="k">BTC (3-exch)</div><div class="v num" id="spot">--</div></div>
+      <div class="tile"><div class="k">Target</div><div class="v num" id="target">--</div></div>
+      <div class="tile"><div class="k">vs target</div><div class="v num" id="vsTarget">--</div></div>
+      <div class="tile"><div class="k">Kalshi YES bid/ask</div><div class="v num" id="quote">--</div></div>
+    </div>
+    <div class="note" id="expLean"></div>
+  </section>
+
+  <!-- SIGNAL -->
+  <section class="card c4" aria-labelledby="h-signal">
+    <h2 id="h-signal">Trade signal <small>BUY only with a proven edge after fees</small></h2>
+    <div class="signal" id="sigBox">
+      <div class="big" id="sigAction">WAITING</div>
+      <div class="sub" id="sigReason">-</div>
+    </div>
+    <ul class="checks" id="checks"></ul>
+  </section>
+
+  <!-- PRESSURE -->
+  <section class="card c4" aria-labelledby="h-press">
+    <h2 id="h-press">Pressure meter <small>taker buys vs sells, Coinbase+Kraken+Bitstamp</small></h2>
+    <div class="phead">
+      <div><div class="k">Market pressure · 60 s</div><div class="plabel" id="pLabel">—</div></div>
+      <div class="pbig" id="pPct">--<small>% buy</small></div>
+    </div>
+    <div class="meter big" id="pBar" role="img" aria-label="buyer share last 60 seconds"></div>
+    <div class="pnums">
+      <div><div class="k">Buy · USD</div><div class="v up" id="pBuy">--</div></div>
+      <div><div class="k">Sell · USD</div><div class="v down" id="pSell">--</div></div>
+      <div><div class="k">Window delta</div><div class="v" id="pDelta">--</div></div>
+    </div>
+    <div id="meters"></div>
+    <div class="row"><span>Kalshi book (YES bid size vs NO bid size)</span><span class="num" id="kbook">--</span></div>
+    <div class="note">Buyer share = taker buy volume ÷ all taker volume. Over the 90-day data, order flow has not yet
+      shown value beyond the Kalshi price (checked live in <code>btc15m review</code>).</div>
+  </section>
+
+  <!-- LIVE CHART -->
+  <section class="card c8" aria-labelledby="h-chart">
+    <h2 id="h-chart">Live chart · this window <small id="chartSub">BTC vs target, settlement minute shaded</small></h2>
+    <div class="chartwrap"><canvas class="chart" id="priceChart" height="360"></canvas><div class="tip" id="priceTip"></div></div>
+    <div class="legend">
+      <span><i style="background:var(--blue)"></i>BTC composite (mean of 3 exchanges)</span>
+      <span><i class="dash"></i>Target (YES if 60 s average at or above)</span>
+      <span><i class="sq" style="background:rgba(251,179,21,.25)"></i>Settlement minute</span>
+      <span><i class="sq" style="background:var(--up)"></i>Taker buys (5 s)</span>
+      <span><i class="sq" style="background:var(--down)"></i>Taker sells (5 s)</span>
+    </div>
+  </section>
+
+  <!-- INDICATOR -->
+  <section class="card c4" aria-labelledby="h-ind">
+    <h2 id="h-ind">Indicator <small id="modelInfo"></small></h2>
+    <div class="row"><span>Setup grade</span><span><span class="grade" id="grade">-</span></span></div>
+    <div class="row"><span>Confidence</span><span class="num" id="conf">--</span></div>
+    <div class="row"><span>Models agree? (spread)</span><span class="num" id="dis">--</span></div>
+    <div class="row"><span>Edge buying YES (after fee)</span><span class="num" id="edgeY">--</span></div>
+    <div class="row"><span>Edge buying NO (after fee)</span><span class="num" id="edgeN">--</span></div>
+    <div class="row"><span>Volatility context</span><span class="num" id="ood">--</span></div>
+    <table style="margin-top:10px" aria-label="model estimates">
+      <thead><tr><th>Estimate of P(UP)</th><th class="r">now</th></tr></thead>
+      <tbody id="modelsTbl"></tbody>
+    </table>
+  </section>
+
+  <!-- ORDER FLOW -->
+  <section class="card c12" aria-labelledby="h-flow">
+    <h2 id="h-flow">Order flow · executed trades <small id="flowSub">last 60 s, Coinbase + Kraken + Bitstamp</small></h2>
+    <div class="flowgrid">
+      <div>
+        <div class="chartwrap"><canvas class="chart" id="flowChart" height="300"></canvas><div class="tip" id="flowTip"></div></div>
+        <div class="legend">
+          <span><i class="sq" style="background:var(--up);border-radius:50%"></i>Taker buy</span>
+          <span><i class="sq" style="background:var(--down);border-radius:50%"></i>Taker sell</span>
+          <span>Bubble area = trade size in USD · time →, price ↑ · bars = net USD per 2 s</span>
+        </div>
+      </div>
+      <div>
+        <table class="tape" aria-label="time and sales">
+          <thead><tr><th>Time & sales</th><th>Exch</th><th>Side</th><th class="r">Price</th><th class="r">USD</th></tr></thead>
+          <tbody id="tape"></tbody>
+        </table>
+        <div class="note" id="tapeNote"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- PROBABILITY CHART -->
+  <section class="card c8" aria-labelledby="h-prob">
+    <h2 id="h-prob">P(UP) through the window <small>Kalshi price vs experimental model</small></h2>
+    <div class="chartwrap"><canvas class="chart" id="probChart" height="220"></canvas><div class="tip" id="probTip"></div></div>
+    <div class="legend">
+      <span><i style="background:var(--blue)"></i>Kalshi mid (market-implied P(UP))</span>
+      <span><i style="background:var(--orange)"></i>Experimental model (lgbm_resid)</span>
+    </div>
+  </section>
+
+  <!-- TRACK RECORD -->
+  <section class="card c4" aria-labelledby="h-rec">
+    <h2 id="h-rec">Track record <small>live, last 7 days</small></h2>
+    <div id="record"></div>
+  </section>
+
+  <!-- RECENT WINDOWS -->
+  <section class="card c6" aria-labelledby="h-recent">
+    <h2 id="h-recent">Recent windows <small>call = P(UP) ≥ 50% about 1 min before close</small></h2>
+    <table><thead><tr><th>Closed (UTC)</th><th class="r">Target</th><th class="r">Settled</th><th>Result</th><th>Call</th><th>Signal</th></tr></thead>
+      <tbody id="recent"></tbody></table>
+  </section>
+
+  <!-- PAPER -->
+  <section class="card c6" aria-labelledby="h-paper">
+    <h2 id="h-paper">Paper trading <small>simulated fills at the ask, after fees</small></h2>
+    <table><thead><tr><th>Strategy</th><th class="r">Trades</th><th class="r">Settled</th><th class="r">Win rate</th><th class="r">P&amp;L</th></tr></thead>
+      <tbody id="paper"></tbody></table>
+    <div class="note">“signal” trades only when the dashboard says BUY. Small samples mean nothing: wait for hundreds of trades.</div>
+  </section>
+
+  <!-- SCREENSHOT -->
+  <section class="card c6" aria-labelledby="h-shot">
+    <h2 id="h-shot">Screenshot analysis <small>Claude reads a chart image</small></h2>
+    <label class="drop" id="drop">Drop a chart screenshot here, paste it (Ctrl/Cmd+V), or click to choose
+      <input type="file" id="file" accept="image/png,image/jpeg,image/webp,image/gif" hidden></label>
+    <div class="analysis" id="analysis"></div>
+    <div class="note">Needs the optional Anthropic SDK and credentials on the machine running <code>btc15m web</code>
+      (see README). The image is sent to Anthropic's API together with the live window context.</div>
+  </section>
+
+  <!-- OPTIONS -->
+  <section class="card c6" aria-labelledby="h-opt">
+    <h2 id="h-opt">Options desk <small>Deribit public data, refreshed every minute</small></h2>
+    <div id="options" class="sub">loading…</div>
+  </section>
+</main>
+<footer>Research tool. Nothing here places orders and nothing here is financial advice. The signal says BUY only when
+  a model has a proven edge over the Kalshi price after fees, it is at least 75% confident with grade A, and every
+  live check passes; otherwise it waits.
+  Confidence is not edge: watch the “BUY signals fired” record and the “signal” paper strategy before trusting it.</footer>
+
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+const C = {up:css('--up'),down:css('--down'),wait:css('--wait'),blue:css('--blue'),orange:css('--orange'),
+           text:css('--text'),muted:css('--muted'),faint:css('--faint'),grid:css('--grid'),panel:css('--panel')};
+const fmtUsd = (v,d=2) => v==null ? '--' : '$'+Number(v).toLocaleString('en-US',{minimumFractionDigits:d,maximumFractionDigits:d});
+const pct = (v,d=0) => v==null ? '--' : (v*100).toFixed(d)+'%';
+const cents = v => v==null ? '--' : (v>=0?'+':'')+(v*100).toFixed(1)+'¢';
+const hhmmss = t => new Date(t*1000).toISOString().substr(11,8);
+const esc = s => String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+
+let S = null;                         // latest state
+let H = {ticker:null, price:[], flow:[], mid:[], model:[]};   // history of the current window
+let lastHist = 0;
+
+// ---------- data ----------
+async function loadHistory(ticker){
+  try{
+    const r = await fetch('/api/history'+(ticker?('?ticker='+encodeURIComponent(ticker)):''));
+    const h = await r.json();
+    if(h && h.ticker){ H = h; lastHist = Date.now(); }
+  }catch(e){}
+}
+function mergeTail(st){
+  if(!H.ticker || !st.market || st.market.ticker!==H.ticker) return;
+  const lastP = H.price.length ? H.price[H.price.length-1][0] : 0;
+  for(const p of st.tail||[]) if(p.ts>lastP && p.price!=null) H.price.push([p.ts,p.price]);
+  const lastF = H.flow.length ? H.flow[H.flow.length-1][0] : 0;
+  for(const f of st.flow_tail||[]){
+    if(f.ts>lastF) H.flow.push([f.ts,f.buy,f.sell]);
+    else if(f.ts===lastF){ H.flow[H.flow.length-1]=[f.ts,f.buy,f.sell]; }
+  }
+}
+function connect(){
+  const es = new EventSource('/api/stream');
+  es.onopen = ()=>{ $('conn').textContent='live'; $('conn').className='pill ok'; };
+  es.onerror = ()=>{ $('conn').textContent='reconnecting…'; $('conn').className='pill bad'; };
+  es.onmessage = ev => {
+    S = JSON.parse(ev.data);
+    const t = S.market && S.market.ticker;
+    if(t && t!==H.ticker){ loadHistory(t); }
+    else if(Date.now()-lastHist>10000){ loadHistory(t); }
+    mergeTail(S);
+    render();
+  };
+}
+
+// ---------- render ----------
+function render(){
+  const m=S.market, sp=S.spot, p=S.prediction, sig=S.signal, lean=S.lean||{};
+  $('ticker').textContent = m ? m.ticker : 'no open window';
+  if(m){ const s=Math.max(0,Math.round(m.secs_left)); $('countdown').textContent=String(Math.floor(s/60)).padStart(2,'0')+':'+String(s%60).padStart(2,'0')+' left';
+         $('countdown').className = 'pill num '+(s<=60?'warn':''); }
+  const up = (S.feeds||[]).filter(f=>f.up).length, tot=(S.feeds||[]).length;
+  $('feedsPill').textContent = `feeds ${up}/${tot}`; $('feedsPill').className='pill '+(up===tot?'ok':up?'warn':'bad');
+  $('feedsPill').title = (S.feeds||[]).map(f=>`${f.name}: ${f.up?'up':'DOWN'}${f.age!=null?' ('+f.age.toFixed(1)+'s)':''}`).join('\n');
+
+  // oracle
+  const pu = lean.p_up;
+  const arc = $('ringArc');
+  if(pu!=null){
+    arc.setAttribute('stroke-dasharray', `${(pu*314).toFixed(1)} 314`);
+    arc.setAttribute('stroke', pu>=0.5?C.up:C.down);
+    $('ringTxt').textContent = Math.round(pu*100)+'%';
+    $('leanLabel').textContent = (lean.confidence<0.6?'◆ ':lean.dir==='UP'?'▲ ':'▼ ')+lean.label;
+    $('leanLabel').className = 'big '+(lean.confidence<0.6?'wait':lean.dir==='UP'?'up':'down');
+    $('leanSub').textContent = `P(UP) ${pct(pu,1)} · P(DOWN) ${pct(1-pu,1)}`;
+  } else { $('ringTxt').textContent='--'; $('leanLabel').textContent='--'; $('leanSub').textContent='no prediction yet'; }
+  $('oracleSrc').textContent = p ? `source: ${p.champion==='market'?'Kalshi price (champion)':p.champion}` : '';
+  $('spot').textContent = sp ? fmtUsd(sp.price) : '--';
+  $('target').textContent = m && m.strike ? fmtUsd(m.strike) : '--';
+  if(sp && sp.vs_target!=null){ const v=sp.vs_target; $('vsTarget').innerHTML=`<span class="${v>=0?'up':'down'}">${v>=0?'▲ +':'▼ '}${fmtUsd(Math.abs(v)).replace('$','$')} (${sp.vs_target_pct>=0?'+':''}${sp.vs_target_pct.toFixed(3)}%)</span>`; }
+  else $('vsTarget').textContent='--';
+  $('quote').textContent = m && m.yes_bid!=null ? `${(m.yes_bid*100).toFixed(1)} / ${(m.yes_ask*100).toFixed(1)}¢` : '--';
+  const ex = lean.experimental;
+  $('expLean').textContent = ex ? `Experimental model (${ex.model}): P(UP) ${pct(ex.p_up,1)}, ${ex.vs_market>=0?'+':''}${(ex.vs_market*100).toFixed(1)} pts vs market. It has not beaten the market out-of-sample, so it does not drive the signal.` : '';
+  if(sp && sp.settle_avg_so_far!=null) $('expLean').textContent += ` Settlement minute: running average ${fmtUsd(sp.settle_avg_so_far)} over ${sp.settle_avg_n}s.`;
+
+  // signal
+  const a = sig ? sig.action : 'WAITING';
+  $('sigAction').textContent = a==='BUY YES' ? '▲ BUY YES' : a==='BUY NO' ? '▼ BUY NO' : '⏸ WAITING';
+  $('sigBox').className = 'signal '+(a==='BUY YES'?'buyyes':a==='BUY NO'?'buyno':'');
+  $('sigAction').className = 'big '+(a==='BUY YES'?'up':a==='BUY NO'?'down':'wait');
+  let reason = sig ? sig.reason : '';
+  if(a!=='WAITING' && sig.ask!=null) reason = `${sig.side==='YES'?'UP':'DOWN'} ${pct(sig.p_side,0)} confident · pay ${(sig.ask*100).toFixed(0)}¢ or less to win $1 · expected ${cents(sig.edge)} per contract after fees`;
+  $('sigReason').textContent = reason;
+  $('checks').innerHTML = (sig && sig.checks || []).map(c=>(c.gate ? `<li><span class="ic ${c.ok?'up':'down'}">${c.ok?'✓':'✗'}</span><span>${esc(c.name)}</span><span class="d">${esc(c.detail)}</span></li>`
+          : `<li class="muted" title="shown for information; does not block a BUY"><span class="ic">i</span><span>${esc(c.name)}</span><span class="d">${esc(c.detail)}</span></li>`)).join('');
+
+  // pressure
+  const pr = S.pressure||{}, P60 = pr['60s']||{}, b60 = P60.buyers;
+  const kusd = v => v==null ? '--' : (Math.abs(v)>=1e6 ? (v/1e6).toFixed(2)+'M' : Math.round(v/1e3)+'k');
+  $('pLabel').innerHTML = b60==null ? '<span class="muted">collecting…</span>' :
+    `<span class="${b60>=0.55?'up':b60<=0.45?'down':'wait'}">${b60>=0.55?'▲ ':b60<=0.45?'▼ ':'◆ '}${esc(P60.label)}</span>`;
+  $('pPct').innerHTML = (b60==null?'--':`<span class="${b60>=0.55?'up':b60<=0.45?'down':''}">${Math.round(b60*100)}</span>`)+'<small>% buy</small>';
+  $('pBar').innerHTML = b60==null ? '' : `<i class="b" style="width:${b60*100}%"></i><i class="s" style="flex:1"></i>`;
+  $('pBuy').textContent = '$'+kusd(P60.buy_usd); $('pSell').textContent = '$'+kusd(P60.sell_usd);
+  $('pDelta').innerHTML = P60.delta_usd==null ? '--' : `<span class="${P60.delta_usd>=0?'up':'down'}">${P60.delta_usd>=0?'+':'−'}$${kusd(Math.abs(P60.delta_usd))}</span>`;
+  $('meters').innerHTML = ['30s','300s'].map(k=>{
+    const x=pr[k]||{}, b=x.buyers;
+    const lbl = k==='300s'?'5 min':k.replace('s',' s');
+    if(b==null) return `<div class="mrow"><div class="lbl"><span>${lbl}</span><span>not enough data yet</span></div><div class="meter"></div></div>`;
+    return `<div class="mrow"><div class="lbl"><span>${lbl}: buyers ${Math.round(b*100)}% (${x.buy_btc.toFixed(2)} BTC)</span><span>sellers ${Math.round((1-b)*100)}% (${x.sell_btc.toFixed(2)} BTC)</span></div>
+      <div class="meter" role="img" aria-label="${lbl} buyers ${Math.round(b*100)} percent"><i class="b" style="width:${b*100}%"></i><i class="s" style="flex:1"></i></div></div>`;
+  }).join('');
+  if(m && m.yes_bid_size!=null && m.no_bid_size!=null){ const t=m.yes_bid_size+m.no_bid_size; $('kbook').textContent = t? `YES ${Math.round(m.yes_bid_size/t*100)}% · NO ${Math.round(m.no_bid_size/t*100)}%` : '--'; }
+
+  // indicator
+  if(p){
+    $('grade').textContent=p.grade; $('grade').className='grade g'+p.grade;
+    $('conf').textContent = pct(p.confidence,1);
+    $('dis').textContent = p.disagreement==null?'--':(p.disagreement<=0.05?'yes':'no')+' ('+p.disagreement.toFixed(3)+')';
+    $('edgeY').innerHTML = `<span class="${p.edge_yes>0?'up':'muted'}">${cents(p.edge_yes)}</span>`;
+    $('edgeN').innerHTML = `<span class="${p.edge_no>0?'up':'muted'}">${cents(p.edge_no)}</span>`;
+    $('ood').innerHTML = p.ood ? `<span class="wait">unusual: ${esc(p.ood)}</span>` : 'normal';
+  }
+  const names = {market:'Kalshi price',base:'Brownian baseline',lr:'Logistic regression',lgbm:'LightGBM',lgbm_resid:'LightGBM on market (exp.)',market_cal:'Calibrated market'};
+  $('modelsTbl').innerHTML = S.models ? Object.entries(S.models).filter(([k,v])=>v!=null).map(([k,v])=>`<tr><td>${names[k]||k}</td><td class="r num ${v>=0.5?'up':'down'}">${v>=0.5?'▲':'▼'} ${pct(v,1)}</td></tr>`).join('') : '';
+  if(S.model){ const t=new Date(S.model.trained_at*1000).toISOString().substr(0,16).replace('T',' ');
+    $('modelInfo').textContent = `trained ${t} UTC on ${S.model.train_windows} windows`; }
+
+  // record
+  const rec = S.record||{}, g = rec.by_grade||{};
+  let h = `<div class="row"><span>Windows scored live</span><span class="num">${rec.windows_scored??0}</span></div>`;
+  for(const k of ['A','B','C','D']) if(g[k]) h += `<div class="row"><span>Grade <span class="grade g${k}">${k}</span> calls correct</span><span class="num">${pct(g[k].hit,0)} of ${g[k].n}</span></div>`;
+  const sg = rec.signals||{n:0,wins:0};
+  h += `<div class="row"><span>BUY signals fired</span><span class="num">${sg.n ? `${sg.wins}/${sg.n} won` : 'none yet'}</span></div>`;
+  if(S.model && S.model.oos){ const best = S.model.oos.filter(r=>r.model!=='market' && r.ll_diff!=null).sort((a,b)=>a.ll_diff-b.ll_diff)[0];
+    if(best) h += `<div class="note">Out-of-sample (${S.model.oos[0].n_windows} windows): best model <b>${esc(best.model)}</b> log-loss vs market ${best.ll_diff>=0?'+':''}${best.ll_diff.toFixed(4)} [${best.ll_lo.toFixed(4)}, ${best.ll_hi.toFixed(4)}]. ${best.ll_hi<0?'Beats the market.':'Not better than the market yet: high-confidence calls are usually already priced in.'}</div>`; }
+  $('record').innerHTML = h;
+
+  $('recent').innerHTML = (S.recent||[]).map(r=>`<tr><td class="num">${hhmmss(r.close_ts).substr(0,5)}</td><td class="r num">${fmtUsd(r.strike)}</td><td class="r num">${fmtUsd(r.settle)}</td>
+     <td class="${r.result==='yes'?'up':'down'}">${r.result==='yes'?'▲ UP':'▼ DOWN'}</td>
+     <td>${r.call==null?'<span class="muted">-</span>':`${r.call==='yes'?'▲':'▼'} ${pct(r.call==='yes'?r.p_up:1-r.p_up,0)} <span class="${r.correct?'up':'down'}">${r.correct?'✓':'✗'}</span>`}</td>
+     <td>${r.signal?`BUY ${r.signal} <span class="${r.signal_won?'up':'down'}">${r.signal_won?'won':'lost'}</span>`:'<span class="muted">waited</span>'}</td></tr>`).join('') || '<tr><td colspan="6" class="muted">none yet</td></tr>';
+  $('paper').innerHTML = ((rec.paper)||[]).map(r=>`<tr><td>${esc(r.strategy)}</td><td class="r num">${r.trades}</td><td class="r num">${r.settled}</td><td class="r num">${r.win_rate==null?'--':pct(r.win_rate,0)}</td>
+     <td class="r num ${r.pnl>0?'up':r.pnl<0?'down':''}">${r.pnl==null?'--':(r.pnl>=0?'+':'-')+fmtUsd(Math.abs(r.pnl))}</td></tr>`).join('') || '<tr><td colspan="5" class="muted">no paper trades yet</td></tr>';
+
+  // summary strip
+  const leanTxt = !lean.dir ? '—' : lean.confidence < 0.6 ? '◆ MIXED' : (lean.dir==='UP'?'▲ ':'▼ ')+lean.dir+' '+Math.round(lean.confidence*100)+'%';
+  $('stripLean').textContent = leanTxt; $('stripLean').className = 'v '+(!lean.dir||lean.confidence<0.6?'wait':lean.dir==='UP'?'up':'down');
+  $('stripSetup').textContent = a==='BUY YES'?'▲ BUY YES':a==='BUY NO'?'▼ BUY NO':'⏸ WAIT';
+  $('stripSetup').className = 'v '+(a==='BUY YES'?'up':a==='BUY NO'?'down':'wait');
+  $('stripPress').textContent = b60==null ? '—' : `${Math.round(b60*100)}% buy`;
+  $('stripPress').className = 'v num '+(b60==null?'muted':b60>=0.55?'up':b60<=0.45?'down':'wait');
+  $('stripTime').textContent = m ? $('countdown').textContent.replace(' left','') : '—';
+
+  // time & sales
+  const tp = S.tape||{recent:[],bubbles:[]};
+  $('tape').innerHTML = tp.recent.map(r=>`<tr><td>${new Date(r[0]*1000).toISOString().substr(11,12)}</td><td>${esc(r[1]).slice(0,4)}</td>
+     <td class="${r[4]==='buy'?'up':'down'}">${r[4]==='buy'?'BUY':'SELL'}</td><td class="r">${Number(r[2]).toLocaleString('en-US',{maximumFractionDigits:1})}</td>
+     <td class="r">${r[3]>=1e6?(r[3]/1e6).toFixed(2)+'M':(r[3]/1e3).toFixed(1)+'k'}</td></tr>`).join('') || '<tr><td colspan="5" class="muted">waiting for trades…</td></tr>';
+  $('tapeNote').textContent = `${tp.n||0} trades in the last 60 s; listing prints of $${((tp.min_print_usd||0)/1000).toFixed(1)}k or more.`;
+
+  drawPrice(); drawProb(); drawFlow();
+}
+
+function drawFlow(){
+  const cv=$('flowChart'); const [ctx,w,h]=setupCanvas(cv); ctx.clearRect(0,0,w,h);
+  const tp=S&&S.tape; if(!tp||!tp.bubbles.length){ ctx.fillStyle=C.muted; ctx.font='12px system-ui'; ctx.fillText('waiting for trades…',20,30); return; }
+  const now=S.now, t0=now-tp.window, barH=46, ph=h-P.T-barH-30;
+  const X=t=>P.L+(t-t0)/(now-t0)*(w-P.L-P.R);
+  const ps=tp.bubbles.map(b=>b[2]); let lo=Math.min(...ps), hi=Math.max(...ps); const pad=Math.max((hi-lo)*0.15,2); lo-=pad; hi+=pad;
+  const Y=v=>P.T+(hi-v)/(hi-lo)*ph;
+  ctx.font='11px ui-monospace,monospace'; ctx.textBaseline='middle';
+  for(const v of niceTicks(lo,hi,4)){ ctx.strokeStyle=C.grid; ctx.lineWidth=1; ctx.beginPath(); ctx.moveTo(P.L,Y(v)+.5); ctx.lineTo(w-P.R,Y(v)+.5); ctx.stroke();
+    ctx.fillStyle=C.faint; ctx.textAlign='right'; ctx.fillText(v.toLocaleString('en-US',{maximumFractionDigits:0}), P.L-8, Y(v)); }
+  if(S.market&&S.market.strike&&S.market.strike>lo&&S.market.strike<hi){ ctx.setLineDash([5,4]); ctx.strokeStyle=C.muted; ctx.beginPath(); ctx.moveTo(P.L,Y(S.market.strike)); ctx.lineTo(w-P.R,Y(S.market.strike)); ctx.stroke(); ctx.setLineDash([]);
+    ctx.fillStyle=C.muted; ctx.textAlign='left'; ctx.fillText('target', P.L+6, Y(S.market.strike)-9); }
+  const mx=Math.max(...tp.bubbles.map(b=>b[3]));
+  const R=u=>2.5+Math.sqrt(u/mx)*16;
+  const pts=[];
+  for(const b of tp.bubbles){ const x=X(b[0]), y=Y(b[2]), r=R(b[3]); pts.push([x,y,r,b]);
+    ctx.beginPath(); ctx.arc(x,y,r,0,7); ctx.fillStyle=b[4]==='buy'?'rgba(10,172,35,.55)':'rgba(235,98,99,.55)'; ctx.fill();
+    ctx.lineWidth=1.5; ctx.strokeStyle=b[4]==='buy'?C.up:C.down; ctx.stroke(); }
+  // net USD per 2 s
+  const B={}; for(const b of tp.bubbles){ const k=Math.floor(b[0]/2)*2; B[k]=(B[k]||0)+(b[4]==='buy'?b[3]:-b[3]); }
+  const ks=Object.keys(B).map(Number), mb=Math.max(1,...ks.map(k=>Math.abs(B[k]))), base=P.T+ph+18+barH/2, bw=Math.max(2,X(t0+2)-X(t0)-2);
+  ctx.strokeStyle=C.grid; ctx.beginPath(); ctx.moveTo(P.L,base+.5); ctx.lineTo(w-P.R,base+.5); ctx.stroke();
+  for(const k of ks){ const v=B[k], hh=Math.abs(v)/mb*(barH/2-2); ctx.fillStyle=v>=0?C.up:C.down; ctx.fillRect(X(k)+1, v>=0?base-1-hh:base+1, bw, hh); }
+  ctx.fillStyle=C.faint; ctx.textAlign='right'; ctx.fillText('net $', P.L-8, base);
+  ctx.textBaseline='top'; ctx.textAlign='left'; ctx.fillText('−60s', P.L, h-14); ctx.textAlign='center'; ctx.fillText('−30s', X(now-30), h-14); ctx.textAlign='right'; ctx.fillText('now', w-P.R, h-14);
+  cv._pts=pts;
+}
+(function(){ const cv=$('flowChart'), tip=$('flowTip');
+  cv.addEventListener('mousemove',e=>{ const r=cv.getBoundingClientRect(), x=e.clientX-r.left, y=e.clientY-r.top; let best=null, bd=1e9;
+    for(const p of cv._pts||[]){ const d=Math.hypot(p[0]-x,p[1]-y); if(d<Math.max(p[2],8)&&d<bd){bd=d;best=p;} }
+    if(!best){ tip.style.display='none'; return; } const b=best[3];
+    tip.innerHTML=`<b class="num">${new Date(b[0]*1000).toISOString().substr(11,12)} UTC</b><br><span class="${b[4]==='buy'?'up':'down'}">${b[4]==='buy'?'BUY':'SELL'}</span> ${esc(b[1])}<br>$${b[3].toLocaleString('en-US',{maximumFractionDigits:0})} @ ${fmtUsd(b[2])}`;
+    tip.style.display='block'; tip.style.left=Math.min(x+14, r.width-tip.offsetWidth-4)+'px'; tip.style.top=(y+14)+'px'; });
+  cv.addEventListener('mouseleave',()=>tip.style.display='none'); })();
+
+// ---------- charts ----------
+function setupCanvas(cv){
+  const dpr = window.devicePixelRatio||1, w = cv.clientWidth, h = cv.height/ (cv._dpr||1);
+  if(!cv._h) cv._h = cv.getAttribute('height')|0;
+  cv.width = Math.round(w*dpr); cv.height = Math.round(cv._h*dpr); cv.style.height = cv._h+'px'; cv._dpr=dpr;
+  const ctx = cv.getContext('2d'); ctx.setTransform(dpr,0,0,dpr,0,0);
+  return [ctx, w, cv._h];
+}
+function niceTicks(lo,hi,n){ const span=hi-lo, step0=span/n, mag=Math.pow(10,Math.floor(Math.log10(step0))), r=step0/mag;
+  const step=(r<1.5?1:r<3?2:r<7?5:10)*mag, out=[]; for(let v=Math.ceil(lo/step)*step; v<=hi+1e-9; v+=step) out.push(v); return out; }
+
+const P = {L:70, R:14, T:10};
+function drawPrice(){
+  const cv=$('priceChart'); const [ctx,w,h]=setupCanvas(cv); ctx.clearRect(0,0,w,h);
+  if(!H.ticker){ ctx.fillStyle=C.muted; ctx.fillText('waiting for the first window…',20,30); return; }
+  const t0=H.open_ts, t1=H.close_ts, flowH=80, gap=14, ph=h-P.T-flowH-gap-22;
+  const X = t => P.L + (t-t0)/(t1-t0)*(w-P.L-P.R);
+  const pts = H.price; const vals = pts.map(p=>p[1]); if(H.strike) vals.push(H.strike);
+  if(!vals.length) return;
+  let lo=Math.min(...vals), hi=Math.max(...vals); const pad=Math.max((hi-lo)*0.12, 5); lo-=pad; hi+=pad;
+  const Y = v => P.T + (hi-v)/(hi-lo)*ph;
+  ctx.font='11px ui-monospace,monospace'; ctx.textBaseline='middle';
+  // grid
+  for(const v of niceTicks(lo,hi,5)){ ctx.strokeStyle=C.grid; ctx.lineWidth=1; ctx.beginPath(); ctx.moveTo(P.L,Y(v)+.5); ctx.lineTo(w-P.R,Y(v)+.5); ctx.stroke();
+    ctx.fillStyle=C.faint; ctx.textAlign='right'; ctx.fillText(Math.round(v).toLocaleString('en-US'), P.L-8, Y(v)); }
+  // settlement minute
+  ctx.fillStyle='rgba(251,179,21,.10)'; ctx.fillRect(X(t1-60),P.T,X(t1)-X(t1-60),ph);
+  ctx.fillStyle=C.wait; ctx.textAlign='center'; ctx.fillText('settle', (X(t1-60)+X(t1))/2, P.T+10);
+  // time axis
+  ctx.fillStyle=C.faint; ctx.textBaseline='top';
+  for(let k=0;k<=15;k+=3){ const t=t0+k*60; ctx.textAlign=k===0?'left':k===15?'right':'center'; ctx.fillText(hhmmss(t).substr(0,5), X(t), h-14); }
+  ctx.textBaseline='middle';
+  // target
+  if(H.strike){ ctx.setLineDash([5,4]); ctx.strokeStyle=C.muted; ctx.lineWidth=1.5; ctx.beginPath(); ctx.moveTo(P.L,Y(H.strike)); ctx.lineTo(w-P.R,Y(H.strike)); ctx.stroke(); ctx.setLineDash([]);
+    ctx.fillStyle=C.muted; ctx.textAlign='left'; ctx.fillText('target '+fmtUsd(H.strike), P.L+6, Y(H.strike)-9); }
+  // above/below fill
+  if(pts.length>1 && H.strike){
+    for(const [above,col] of [[true,'rgba(10,172,35,.10)'],[false,'rgba(235,98,99,.10)']]){
+      ctx.save(); ctx.beginPath(); ctx.rect(P.L, above?P.T:Y(H.strike), w, above?Y(H.strike)-P.T:ph-(Y(H.strike)-P.T)); ctx.clip();
+      ctx.beginPath(); ctx.moveTo(X(pts[0][0]),Y(H.strike)); for(const p of pts) ctx.lineTo(X(p[0]),Y(p[1])); ctx.lineTo(X(pts[pts.length-1][0]),Y(H.strike)); ctx.closePath();
+      ctx.fillStyle=col; ctx.fill(); ctx.restore(); }
+  }
+  // price line
+  ctx.strokeStyle=C.blue; ctx.lineWidth=2; ctx.lineJoin='round'; ctx.beginPath();
+  pts.forEach((p,i)=>{ const x=X(p[0]), y=Y(p[1]); i?ctx.lineTo(x,y):ctx.moveTo(x,y); }); ctx.stroke();
+  if(pts.length){ const p=pts[pts.length-1]; ctx.beginPath(); ctx.arc(X(p[0]),Y(p[1]),4.5,0,7); ctx.fillStyle=C.blue; ctx.fill(); ctx.lineWidth=2; ctx.strokeStyle=C.panel; ctx.stroke();
+    ctx.fillStyle=C.text; ctx.textAlign='right'; ctx.font='bold 12px ui-monospace,monospace'; ctx.fillText(fmtUsd(p[1]), Math.min(w-P.R, X(p[0])+80), Y(p[1])-14); ctx.font='11px ui-monospace,monospace'; }
+  // flow bars (5 s buckets), buys up / sells down from a shared baseline
+  const fy0 = P.T+ph+gap, mid = fy0+flowH/2, B={};
+  for(const [t,b,s] of H.flow){ const k=Math.floor(t/5)*5; (B[k]=B[k]||[0,0]); B[k][0]+=b; B[k][1]+=s; }
+  const keys=Object.keys(B).map(Number); const mx=Math.max(1e-9,...keys.map(k=>Math.max(B[k][0],B[k][1])));
+  const bw=Math.max(1, X(t0+5)-X(t0)-2);
+  ctx.strokeStyle=C.grid; ctx.beginPath(); ctx.moveTo(P.L,mid+.5); ctx.lineTo(w-P.R,mid+.5); ctx.stroke();
+  ctx.fillStyle=C.faint; ctx.textAlign='right'; ctx.fillText('buys', P.L-8, fy0+8); ctx.fillText('sells', P.L-8, fy0+flowH-8);
+  for(const k of keys){ const x=X(k)+1, hb=B[k][0]/mx*(flowH/2-2), hs=B[k][1]/mx*(flowH/2-2);
+    ctx.fillStyle=C.up; ctx.fillRect(x, mid-1-hb, bw, hb); ctx.fillStyle=C.down; ctx.fillRect(x, mid+1, bw, hs); }
+  cv._map = {X, Y, t0, t1, ph, B};
+}
+function drawProb(){
+  const cv=$('probChart'); const [ctx,w,h]=setupCanvas(cv); ctx.clearRect(0,0,w,h);
+  if(!H.ticker) return;
+  const t0=H.open_ts, t1=H.close_ts, ph=h-P.T-22;
+  const X = t => P.L + (t-t0)/(t1-t0)*(w-P.L-P.R), Y = v => P.T + (1-v)*ph;
+  ctx.font='11px ui-monospace,monospace'; ctx.textBaseline='middle';
+  for(const v of [0,.25,.5,.75,1]){ ctx.strokeStyle=v===.5?'#3a3b40':C.grid; ctx.lineWidth=1; ctx.beginPath(); ctx.moveTo(P.L,Y(v)+.5); ctx.lineTo(w-P.R,Y(v)+.5); ctx.stroke();
+    ctx.fillStyle=C.faint; ctx.textAlign='right'; ctx.fillText(Math.round(v*100)+'%', P.L-8, Y(v)); }
+  ctx.fillStyle='rgba(251,179,21,.10)'; ctx.fillRect(X(t1-60),P.T,X(t1)-X(t1-60),ph);
+  ctx.fillStyle=C.faint; ctx.textBaseline='top';
+  for(let k=0;k<=15;k+=3){ const t=t0+k*60; ctx.textAlign=k===0?'left':k===15?'right':'center'; ctx.fillText(hhmmss(t).substr(0,5), X(t), h-14); }
+  const line=(arr,col)=>{ const a=arr.filter(p=>p[1]!=null); if(!a.length) return; ctx.strokeStyle=col; ctx.lineWidth=2; ctx.beginPath();
+    a.forEach((p,i)=>{ i?ctx.lineTo(X(p[0]),Y(p[1])):ctx.moveTo(X(p[0]),Y(p[1])); }); ctx.stroke();
+    const l=a[a.length-1]; ctx.beginPath(); ctx.arc(X(l[0]),Y(l[1]),4,0,7); ctx.fillStyle=col; ctx.fill(); };
+  line(H.mid, C.blue); line(H.model.map(r=>[r[0],r[2]]), C.orange);
+  cv._map = {X, Y, t0, t1};
+}
+
+// ---------- hover ----------
+function nearest(arr,t){ let lo=0,hi=arr.length-1; if(hi<0) return null; while(hi-lo>1){ const m=(lo+hi)>>1; arr[m][0]<t?lo=m:hi=m; }
+  return Math.abs(arr[lo][0]-t)<Math.abs(arr[hi][0]-t)?arr[lo]:arr[hi]; }
+function hover(cvId, tipId, fn){
+  const cv=$(cvId), tip=$(tipId);
+  cv.addEventListener('mousemove', e=>{
+    const m=cv._map; if(!m) return; const r=cv.getBoundingClientRect(), x=e.clientX-r.left;
+    const t = m.t0 + (x-P.L)/(r.width-P.L-P.R)*(m.t1-m.t0); if(t<m.t0||t>m.t1){ tip.style.display='none'; return; }
+    const html=fn(t); if(!html){ tip.style.display='none'; return; }
+    tip.innerHTML=html; tip.style.display='block';
+    tip.style.left=Math.min(x+14, r.width-tip.offsetWidth-4)+'px'; tip.style.top=(e.clientY-r.top+14)+'px';
+  });
+  cv.addEventListener('mouseleave', ()=>tip.style.display='none');
+}
+hover('priceChart','priceTip', t=>{
+  const p=nearest(H.price,t); if(!p) return null; const k=Math.floor(t/5)*5, b=(($('priceChart')._map||{}).B||{})[k];
+  const d=H.strike?p[1]-H.strike:null;
+  return `<b class="num">${hhmmss(p[0])} UTC</b><br>BTC <span class="num">${fmtUsd(p[1])}</span>`+
+    (d!=null?`<br>vs target <span class="num ${d>=0?'up':'down'}">${d>=0?'+':'-'}${fmtUsd(Math.abs(d))}</span>`:'')+
+    (b?`<br>5 s flow: <span class="up">buy ${b[0].toFixed(3)}</span> / <span class="down">sell ${b[1].toFixed(3)}</span> BTC`:'');
+});
+hover('probChart','probTip', t=>{
+  const a=nearest(H.mid,t), b=nearest(H.model,t); if(!a&&!b) return null;
+  return `<b class="num">${hhmmss((a||b)[0])} UTC</b>`+(a?`<br>Kalshi mid ${pct(a[1],1)}`:'')+(b&&b[2]!=null?`<br>Model ${pct(b[2],1)}`:'');
+});
+window.addEventListener('resize', ()=>{ if(S){ drawPrice(); drawProb(); drawFlow(); } });
+
+// ---------- screenshot ----------
+async function sendShot(file){
+  if(!file) return; $('analysis').textContent='Analysing '+file.name+'…';
+  try{ const r = await fetch('/api/screenshot',{method:'POST',headers:{'Content-Type':file.type},body:file});
+       const j = await r.json(); $('analysis').textContent = j.analysis || ('⚠ '+j.error); }
+  catch(e){ $('analysis').textContent='⚠ request failed'; }
+}
+const drop=$('drop');
+drop.addEventListener('dragover',e=>{e.preventDefault();drop.classList.add('over');});
+drop.addEventListener('dragleave',()=>drop.classList.remove('over'));
+drop.addEventListener('drop',e=>{e.preventDefault();drop.classList.remove('over');sendShot(e.dataTransfer.files[0]);});
+$('file').addEventListener('change',e=>sendShot(e.target.files[0]));
+window.addEventListener('paste',e=>{ const it=[...(e.clipboardData||{}).items||[]].find(i=>i.type.startsWith('image/')); if(it) sendShot(it.getAsFile()); });
+
+// ---------- options ----------
+async function loadOptions(){
+  try{ const o = await (await fetch('/api/options')).json();
+    if(!o.ok){ $('options').innerHTML = `<span class="wait">${esc(o.error||'unavailable')}</span>`; return; }
+    const pr=S&&S.prediction, ourVol = null;
+    $('options').innerHTML =
+      `<div class="row"><span>BTC index (Deribit)</span><span class="num">${fmtUsd(o.index)}</span></div>`+
+      `<div class="row"><span>DVOL (30-day implied vol, annualised)</span><span class="num">${o.dvol==null?'--':o.dvol.toFixed(1)+'%'}</span></div>`+
+      `<div class="row"><span>Implied 1-sd move over 15 min</span><span class="num">${o.implied_15m_move==null?'--':'±'+fmtUsd(o.implied_15m_move,0)}</span></div>`+
+      (o.atm?`<div class="row"><span>Nearest expiry ATM IV (${esc(o.atm.expiry)}, ${fmtUsd(o.atm.strike,0)})</span><span class="num">${o.atm.iv.toFixed(1)}%</span></div>`:'')+
+      `<div class="row"><span>Put/call open interest</span><span class="num">${o.put_call_oi==null?'--':o.put_call_oi.toFixed(2)}</span></div>`+
+      `<div class="row"><span>Put/call volume (24 h)</span><span class="num">${o.put_call_volume==null?'--':o.put_call_volume.toFixed(2)}</span></div>`+
+      `<div class="note">Context only: compare the implied 15-minute move with the distance to target. Above 1 means more puts than calls.</div>`;
+  }catch(e){ $('options').textContent='unavailable'; }
+}
+loadOptions(); setInterval(loadOptions, 60000);
+connect();
+</script>
+</body>
+</html>

@@ -1,0 +1,31 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "btc15m"
+version = "0.1.0"
+description = "Research system for Kalshi KXBTC15M markets (paper trading only)"
+requires-python = ">=3.11"
+dependencies = [
+  "httpx>=0.27",
+  "websockets>=12",
+]
+
+[project.optional-dependencies]
+model = ["numpy", "pandas", "scikit-learn", "lightgbm", "matplotlib"]
+dev = ["pytest", "pytest-asyncio"]
+vision = ["anthropic"]
+dashboard = ["streamlit>=1.48", "plotly>=5.20"]   # streamlit run dashboard.py   # optional: Screenshot Analysis on the dashboard
+
+[project.scripts]
+btc15m = "btc15m.cli:main"
+
+[tool.setuptools]
+packages = ["btc15m", "btc15m.sources"]
+
+[tool.setuptools.package-data]
+btc15m = ["static/*.html"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"

@@ -1,0 +1,202 @@
+"""Command line entry point:  btc15m <command>   (or: python -m btc15m <command>)"""
+from __future__ import annotations
+
+import argparse
+import asyncio
+import sys
+import time
+
+from .config import Settings
+
+
+def _try_lock(f) -> bool:
+    """Non-blocking exclusive lock on an open file, on Windows (msvcrt) and macOS/Linux (fcntl).
+    The OS releases it automatically when the process exits, even after a crash."""
+    if sys.platform == "win32":
+        import msvcrt
+        try:
+            f.seek(0)
+            msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
+            return True
+        except OSError:
+            return False
+    import fcntl
+    try:
+        fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return True
+    except OSError:
+        return False
+
+
+def single_instance(s: Settings, name: str):
+    """Hold an exclusive lock so two recorders/predictors never write the same database."""
+    from pathlib import Path
+    path = Path(s.db_path).with_suffix(f".{name}.lock")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    lock = open(path, "a+")
+    if not _try_lock(lock):
+        lock.close()
+        sys.exit(f"another `btc15m {name}` is already running on {s.db_path}")
+    return lock  # keep a reference for the life of the process
+
+
+def cmd_record(args, s: Settings) -> None:
+    _lock = single_instance(s, "record")
+    from .recorder import Recorder, setup_logging
+    setup_logging(args.verbose)
+    asyncio.run(Recorder(s).run())
+
+
+def cmd_backfill(args, s: Settings) -> None:
+    from . import backfill
+    from .recorder import setup_logging
+    setup_logging(False)
+    asyncio.run(backfill.run(s, args.days, args.what))
+
+
+def cmd_train(args, s: Settings) -> None:
+    import logging
+    from . import db, model
+    from .recorder import setup_logging
+    setup_logging(False)
+    logging.getLogger("btc15m.model").setLevel(logging.INFO)
+    meta = model.train_and_report(db.connect(s.db_path), args.reports, args.models)
+    print(open(f"{args.reports}/phase2_report.md").read())
+    print(f"champion: {meta['champion']}  (models saved to {args.models}/models.pkl)")
+
+
+def cmd_predict(args, s: Settings) -> None:
+    _lock = single_instance(s, "predict")
+    from . import predict
+    predict.run(s, args.models)
+
+
+def cmd_web(args, s: Settings) -> None:
+    _lock = single_instance(s, "web")
+    from . import web
+    web.run(s, args.models, args.host, args.port)
+
+
+def cmd_serve(args, s: Settings) -> None:
+    import os
+    _lock = single_instance(s, "serve")
+    from . import serve
+    models, reports = serve.default_dirs(s)
+    serve.run(s, args.models or models, args.reports or reports, args.host,
+              args.port or int(os.environ.get("PORT", 8000)))
+
+
+def cmd_review(args, s: Settings) -> None:
+    from . import db, review
+    print(review.review(db.connect(s.db_path), f"{args.reports}/review.md"))
+
+
+def cmd_improve(args, s: Settings) -> None:
+    """One improvement cycle: retrain on everything, re-score live predictions, list holes,
+    and append what changed to reports/improvement_log.md."""
+    import logging
+    from pathlib import Path
+    from . import db, model, review
+    from .recorder import setup_logging
+    setup_logging(False)
+    logging.getLogger("btc15m.model").setLevel(logging.INFO)
+    conn = db.connect(s.db_path)
+    prev = model.load_models(args.models)
+    meta = model.train_and_report(conn, args.reports, args.models)
+    rev = review.review(conn, f"{args.reports}/review.md")
+
+    def row(m, name):
+        for r in (m or {}).get("oos_scores", []):
+            if r["model"] == name:
+                return r
+        return None
+
+    stamp = time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime())
+    lines = [f"## {stamp}", "",
+             f"- data: {meta['train_windows']} windows, {meta['train_rows']} rows; champion **{meta['champion']}**"]
+    for name in ("lgbm_resid", "lr", "market_cal", "baseline"):
+        r, pr = row(meta, name), row(prev["meta"] if prev else None, name)
+        if r and r.get("ll_diff") is not None:
+            was = f" (was {pr['ll_diff']:+.5f})" if pr and pr.get("ll_diff") is not None else ""
+            sig = "BEATS market" if r["ll_hi"] < 0 else ("worse than market" if r["ll_lo"] > 0 else "tie with market")
+            lines.append(f"- {name}: log loss vs market {r['ll_diff']:+.5f} "
+                         f"[{r['ll_lo']:+.5f}, {r['ll_hi']:+.5f}]{was}: {sig}")
+    holes = rev.split("## Holes found", 1)[-1].strip()
+    lines += ["- holes:", *["  " + h for h in holes.splitlines() if h.strip()], ""]
+    log_path = Path(args.reports) / "improvement_log.md"
+    old = log_path.read_text() if log_path.exists() else "# Improvement log\n\n"
+    head, _, rest = old.partition("\n\n")
+    log_path.write_text(head + "\n\n" + "\n".join(lines) + "\n" + rest)
+    print("\n".join(lines))
+
+
+def cmd_status(args, s: Settings) -> None:
+    from . import db
+    conn = db.connect(s.db_path)
+    q = lambda sql, *p: conn.execute(sql, p).fetchone()
+    now = time.time()
+    print(f"database: {s.db_path}")
+    r = q("SELECT COUNT(*) n, MIN(ts) a, MAX(ts) b FROM market_snapshots")
+    if r["n"]:
+        print(f"market snapshots : {r['n']:,}  ({(r['b'] - r['a']) / 3600:.1f} h span, last {now - r['b']:.0f}s ago)")
+    else:
+        print("market snapshots : 0")
+    r = q("SELECT COUNT(*) n FROM spot_ticks")
+    print(f"spot ticks       : {r['n']:,}")
+    r = q("SELECT COUNT(*) n, AVG(n_feeds) f, SUM(n_feeds = ?) allup FROM composite", len(s.sources))
+    if r["n"]:
+        print(f"composite seconds: {r['n']:,}  avg feeds {r['f']:.2f}/{len(s.sources)}, "
+              f"all feeds up {r["allup"] / r["n"] * 100:.1f}% of seconds")
+    r = q("SELECT COUNT(*) n, SUM(result='yes') y, SUM(result IS NOT NULL) settled FROM markets WHERE source='live'")
+    print(f"windows (live)   : {r['n']}  settled {r['settled'] or 0}  yes {r['y'] or 0}")
+    r = q("SELECT COUNT(*) n, AVG(proxy_settle - expiration_value) bias, "
+          "AVG(ABS(proxy_settle - expiration_value)) mae, MAX(ABS(proxy_settle - expiration_value)) mx "
+          "FROM markets WHERE proxy_settle IS NOT NULL AND expiration_value IS NOT NULL AND proxy_n >= 55")
+    if r["n"]:
+        print(f"proxy vs official: n={r['n']}  bias {r['bias']:+.2f}  MAE ${r['mae']:.2f}  max ${r['mx']:.2f}")
+    r = q("SELECT COUNT(*) n FROM feed_events WHERE event IN ('disconnected','down') AND ts > ?", now - 86400)
+    print(f"feed drops (24h) : {r['n']}")
+    r = q("SELECT COUNT(*) n, SUM(result IS NOT NULL) st FROM markets WHERE source='backfill'")
+    c = q("SELECT COUNT(DISTINCT ticker) t, COUNT(*) n FROM market_candles")
+    sc = q("SELECT COUNT(*) n, MIN(ts) a FROM spot_candles")
+    print(f"backfill         : {r['n']} markets ({r['st'] or 0} settled), candles for {c['t']} "
+          f"({c['n']:,} rows), {sc['n']:,} spot 1-min bars")
+
+
+def main(argv: list[str] | None = None) -> None:
+    p = argparse.ArgumentParser(prog="btc15m", description="Kalshi KXBTC15M research (paper only)")
+    p.add_argument("--db", help="SQLite path (default data/btc15m.sqlite)")
+    sub = p.add_subparsers(dest="cmd", required=True)
+    r = sub.add_parser("record", help="run the live recorder")
+    r.add_argument("-v", "--verbose", action="store_true")
+    sub.add_parser("status", help="summarise what has been recorded")
+    b = sub.add_parser("backfill", help="download settled markets + 1-min candles")
+    b.add_argument("--days", type=float, default=60)
+    b.add_argument("--what", choices=["all", "kalshi", "spot"], default="all")
+    from .config import ROOT
+    for name, hlp in (("train", "walk-forward evaluation + fit models (Phase 2)"),
+                      ("predict", "live predictions with confidence + order flow (paper only)"),
+                      ("review", "score live predictions and list weaknesses"),
+                      ("improve", "retrain + review + log what changed (run periodically)")):
+        sp = sub.add_parser(name, help=hlp)
+        sp.add_argument("--models", default=str(ROOT / "data" / "models"))
+        sp.add_argument("--reports", default=str(ROOT / "reports"))
+    w = sub.add_parser("web", help="live dashboard at http://localhost:8000 (read-only, paper only)")
+    w.add_argument("--host", default="127.0.0.1", help="0.0.0.0 to reach it from other devices on your network")
+    w.add_argument("--port", type=int, default=8000)
+    w.add_argument("--models", default=str(ROOT / "data" / "models"))
+    v = sub.add_parser("serve", help="host it: recorder + predictor + dashboard + daily retraining in one process")
+    v.add_argument("--host", default="0.0.0.0")
+    v.add_argument("--port", type=int, default=None, help="default $PORT or 8000")
+    v.add_argument("--models", default=None)
+    v.add_argument("--reports", default=None)
+    args = p.parse_args(argv)
+    s = Settings.load()
+    if args.db:
+        s.db_path = args.db
+    {"record": cmd_record, "status": cmd_status, "backfill": cmd_backfill,
+     "train": cmd_train, "predict": cmd_predict, "review": cmd_review, "web": cmd_web, "serve": cmd_serve, "improve": cmd_improve}[args.cmd](args, s)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

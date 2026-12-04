@@ -1,0 +1,227 @@
+# btc15m — Kalshi KXBTC15M research system (paper trading only)
+
+Records Kalshi's 15-minute BTC up/down markets and BTC spot from three exchanges,
+models P(YES), and tests whether that beats the market price after fees.
+**It cannot place real orders**: the Kalshi client has no authentication and only
+issues HTTP GETs to public endpoints.
+
+## Contract facts (verified against Kalshi's API, 2026-12-04)
+
+* Settles on CF Benchmarks **BRTI**: simple average of the 60 one-second prints in the
+  minute before close, rounded to 2 dp (`expiration_value`).
+* **Strike (`floor_strike`) = previous window's settlement value** (verified on every
+  backfilled window). `strike_type = greater_or_equal`, so a tie resolves YES.
+* Windows are back-to-back 15-minute periods; settlement lands ~4 s after close.
+  Kalshi's weekly maintenance (Thursday ~08:00–10:15 UTC) leaves a gap with no markets.
+* Prices are `*_dollars` strings; sizes/volume are fractional `*_fp`. Tick size is
+  $0.001 below 10¢ and above 90¢, otherwise $0.01.
+* Fee type `quadratic`, multiplier 1, no maker fees: taker fee ≈ `0.07 × C × P × (1−P)`.
+  The coefficient is in `config.py`; confirm it against Kalshi's fee schedule PDF.
+
+## Install
+
+```bash
+pip install -e '.[dev]'          # Phase 1 (recorder, backfill)
+pip install -e '.[model]'        # Phase 2/3 extras
+```
+
+## Commands
+
+```bash
+btc15m record                    # live recorder (Ctrl-C to stop cleanly)
+btc15m backfill --days 90        # settled markets + 1-min Kalshi and spot candles
+btc15m status                    # what's in the database, feed uptime, proxy accuracy
+btc15m --db path/to.sqlite ...   # use another database
+btc15m train                     # Phase 2: walk-forward eval of all models + fit; writes reports/
+btc15m predict                   # live P(YES), confidence grade, buyers vs sellers, paper trades
+btc15m review                    # score live predictions, paper P&L, market-lag test, list holes
+```
+
+Easiest (Windows PowerShell): `.\scripts\start.ps1` fills any downtime gap from candles and starts
+the recorder, predictor and dashboard as background processes (safe to re-run: anything already
+running is skipped). Logs go to `data\*.log`; stop everything with `.\scripts\start.ps1 -Stop`.
+If PowerShell refuses to run scripts, run once:
+`Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`.
+
+## Live dashboard: the Funnel Model
+
+```bash
+btc15m web                       # http://localhost:8000  (needs `record` and `predict` running)
+btc15m web --host 0.0.0.0        # also reachable from your phone on the same Wi-Fi: http://<computer-ip>:8000
+```
+
+Updates every second over Server-Sent Events. Panels:
+
+* **BTC 15m Oracle**: P(UP) and lean (Toss-up / Lean / Strong), BTC vs target, Kalshi quote,
+  plus the experimental model's lean, clearly labelled.
+* **Trade signal**: `BUY YES`, `BUY NO`, or **`WAITING`** (the default). The default mode is
+  **edge**: it says BUY only when a model has beaten the Kalshi price out-of-sample (95% CI) *and*
+  the expected profit after fees is at least 4¢ per contract, on top of every confidence check: at
+  least 75% confident of the direction,
+  grade A, every model estimate on the same side, all 3 feeds up and a tight spread, 90 s to 14 min
+  left, normal conditions, ask at most 92¢, order flow not against it, and the same answer on 3
+  consecutive snapshots. No model has beaten the market so far, so expect WAITING nearly all the
+  time. `BTC15M_SIGNAL_MODE=confidence` drops the two edge checks (shown for information only).
+  **Backtest of the confidence-only rule on 90 days out-of-sample (6,581 windows):** it fires in most windows,
+  wins 81% of the time at an average price of 81¢, and loses 1.6¢ per contract after fees
+  (95% CI −2.5 to −0.6¢). At 85% confidence: wins 88%, still −1.0¢. Confident calls are right
+  most of the time, but the price already charges for that.
+* **Pressure meter**: taker buy vs sell share over 30 s / 60 s / 5 min, and the Kalshi book.
+* **Live chart**: BTC vs target with the settlement minute shaded and 5 s order-flow bars;
+  a second chart shows P(UP) from the Kalshi price and the experimental model through the window.
+* **Indicator**: grade, confidence, model agreement, edge after fees, every model's estimate.
+* **Track record / recent windows / paper trading**: live accuracy by grade, signals fired and
+  their results, and paper P&L (the `signal` strategy paper-trades every BUY).
+* **Screenshot analysis**: drop or paste a chart image and Claude reads it. Optional:
+  `pip install -e '.[vision]'`, then `ant auth login` (or set `ANTHROPIC_API_KEY`).
+* **Options desk**: Deribit public data: DVOL, implied 15-minute move, nearest-expiry ATM IV,
+  put/call ratios.
+
+The dashboard is read-only: it reads the SQLite database and never places orders.
+
+## Streamlit dashboard (trading-style, paper signals only)
+
+```bash
+pip install -r requirements.txt
+streamlit run dashboard.py            # http://localhost:8501
+```
+
+Works on its own (it reads Kalshi, Coinbase, Kraken and Bitstamp directly). Run `btc15m record`
+and `btc15m predict` too for the lr / gbm models, recent results, recorder stats and paper P&L.
+
+* **Live price** (every 1 s): 3-exchange composite from the same websocket feed code as the
+  recorder, green above the target / red below, $ and % distance, countdown to close.
+* **Live chart** (every 2 s), two tabs:
+  * *Live chart (target line)*: Plotly candlesticks of Coinbase 1-minute candles (last hour), the
+    target line, the current window shaded and the 1-second live price line. Zoom is kept between
+    refreshes.
+  * *TradingView*: TradingView's free Advanced Chart widget, dark theme. Symbol, interval,
+    timezone and studies come from `BTC15M_TV_SYMBOL`, `BTC15M_TV_INTERVAL`,
+    `BTC15M_TV_TIMEZONE` and `BTC15M_TV_STUDIES`. Copy `.env.example` to `.env` to change them.
+    Defaults: COINBASE:BTCUSD, 1 minute, America/New_York, Volume + VWAP + RSI.
+* **Probability gauge**: model P(UP) with a white marker at the Kalshi mid. Choose the model in
+  the sidebar: *baseline* (recomputed live from spot and 1-minute volatility via
+  `features.baseline_prob`), *lr* or *gbm* (from the running predictor).
+* **Order-flow pressure**: Coinbase public trades, paged with the `cb-after` cursor and kept in
+  `st.session_state`. Coinbase reports the *maker* side, so `side="sell"` is an aggressive buy;
+  `btc15m/orderflow.py` converts it. The gauge runs from −100 (all aggressive selling) to +100
+  over 2 minutes. Also shown: 1 m / 5 m / since-open volumes, buy vs sell bars per 15 s, and the
+  cumulative volume delta since the window opened.
+* **Signal card**: `strategy.decide`: model probability − ask − Kalshi taker fee > threshold
+  gives "UP · BUY YES" or "DOWN · BUY NO", grade A if the edge is at least 2× the threshold,
+  else B; otherwise "NO EDGE". Order flow is shown as context only ("flow confirms / disagrees /
+  neutral") and never changes the grade. The threshold slider is in the sidebar.
+* **Lower section** (expanders): recent results with our call, recorder stats, paper P&L curve.
+
+Dark theme: `.streamlit/config.toml`. Run it from the project folder.
+
+## Put it on the internet (your own website)
+
+`btc15m serve` runs everything in one process: recorder, predictor, dashboard, a 90-day
+download and training on first boot (about an hour; the baseline model is used meanwhile), and
+retraining every 24 h. It listens on `$PORT`. A `Dockerfile` is included, so any host that runs
+containers works. It must be **always on** (free tiers that sleep stop the recording) and have a
+**persistent volume at `/data`** (the database lives there).
+
+Railway, from this folder, no GitHub needed (about $5/month):
+
+```bash
+npm i -g @railway/cli          # or: brew install railway
+railway login
+railway init                   # create a project
+railway up                     # builds the Dockerfile and deploys
+```
+Then in the Railway web console, open the service:
+1. **Volumes**: add a volume mounted at `/data`.
+2. **Variables**: add `BTC15M_WEB_PASSWORD` = a password of your choice. Without it, anyone
+   with the link can see the page; screenshot analysis also stays off, because it spends your
+   Anthropic credits. To use it, add `ANTHROPIC_API_KEY` too.
+3. **Settings, Networking**: click **Generate Domain**. That's your website, e.g.
+   `https://funnel-model-production.up.railway.app`. Log in with any user name and your password.
+4. Pick a US region. Kalshi is a US exchange.
+
+Render works too: push this folder to a GitHub repo, then **New, Blueprint** and choose the repo.
+`render.yaml` sets up an always-on service with a 2 GB disk at `/data` and asks for the password.
+
+Updating later: run `railway up` again (or push to GitHub for Render). The data on `/data` is kept.
+
+Run `record` and `predict` side by side (each refuses to start twice on the same database).
+Re-run `train` periodically: the predictor reloads the new model automatically.
+
+### Models (all evaluated walk-forward against the market's own mid price)
+
+| name | what it is |
+|---|---|
+| market | Kalshi mid price, the benchmark to beat |
+| market_cal | logistic recalibration of the mid (tests favourite–longshot bias) |
+| baseline | Brownian motion priced on the 60 s settlement AVERAGE, with partial-average handling in the final minute |
+| baseline_cal | baseline with a fitted volatility scale |
+| lr | logistic regression on all features |
+| lgbm | LightGBM on all features |
+| lgbm_resid | LightGBM that starts from the market's log-odds and learns only corrections |
+| lgbm_nomkt | LightGBM without the market price (does the model know anything independently?) |
+
+The **champion** used live is the model with the lowest out-of-sample log loss, but only
+if its 95% CI beats the market. Otherwise the champion is the market itself.
+
+### Live output
+
+```
+05:42:42 26DEC040045-45 | 02:19 left | P(YES) 0.856 [baseline] mkt 0.895 base 0.856 | UP  86% grade A | buyers  77% / sellers  23% (5m  50%) | edge Y -0.050 N +0.027
+```
+
+* **confidence** = max(p, 1−p). **grade A–D** combines conviction, agreement between
+  models and market, out-of-sample calibration in that probability bin, and data quality.
+  Large disagreement with the market caps the grade at C.
+* **buyers/sellers** = share of taker volume that bought vs sold on the 3 spot exchanges
+  over the last 60 s (and 5 min).
+* **edge** = expected profit per contract buying YES / NO at the ask after fees.
+
+Settings can be overridden with env vars, e.g. `BTC15M_SNAPSHOT_INTERVAL_S=5`.
+
+### Console output (times UTC)
+
+```
+05:21:00 == NEW WINDOW KXBTC15M-26DEC040030-30  05:15:00-05:30:00 UTC  target 51,362.60
+05:21:10 26DEC040030-30 | 08:49 left | target 51,362.60 | spot 51,672.40 +309.80 (+0.603%) | YES 0.926/0.927 NO 0.073/0.074 | mid 0.927 | vol 1.99M | feeds 3/3
+05:30:05 == SETTLED KXBTC15M-26DEC040030-30 -> YES | official ... vs target ... | our proxy ... (err ..., 60s)
+```
+
+## Data (SQLite, `data/btc15m.sqlite`)
+
+| table | cadence | contents |
+|---|---|---|
+| `market_snapshots` | 5 s | orderbook best bid/ask (YES & NO), sizes, top-10 book, strike, volume, OI, secs left, composite spot |
+| `spot_ticks` | 1 s × exchange | bid/ask/last, top-of-book sizes, depth within 10 bps (Bitstamp), taker buy/sell volume, quote age, ws/rest |
+| `composite` | 1 s | mean and median mid across healthy feeds, feed count |
+| `markets` | per window | strike, result, official settlement value, **our 60 s proxy** of it |
+| `feed_events` | on change | connects, drops, REST fallback, stale/recovered |
+| `market_candles`, `spot_candles` | 1 min | backfill |
+
+Market quotes come from the uncached orderbook endpoint (`GET /markets` is CDN-cached
+for up to 15 s). `markets.proxy_settle − expiration_value` measures how well the
+3-exchange composite tracks BRTI; `btc15m status` reports the bias and mean absolute error.
+
+## Running long-term
+
+Run the recorder on a machine that stays up (cloud containers are reclaimed), e.g.
+`nohup btc15m record >> data/recorder.log 2>&1 &` or a systemd/launchd service.
+A full day is roughly 17k snapshots and 260k spot rows (~40–60 MB).
+
+## Layout
+
+```
+btc15m/
+  config.py   db.py   cli.py
+  sources/kalshi.py      # public read-only client + parsers
+  sources/exchanges.py   # Coinbase / Kraken / Bitstamp websockets + REST fallback
+  recorder.py  backfill.py
+  features.py model.py evaluate.py fees.py   # Phase 2
+  predict.py paper.py backtest.py review.py  # live predictions, paper trading, self-review
+  signal.py web.py static/dashboard.html     # BUY/WAIT signal + live dashboard (Funnel Model)
+  screenshot.py options.py                   # dashboard: Claude chart reading, Deribit options
+  orderflow.py strategy.py                   # Streamlit dashboard: order-flow math, edge signal
+dashboard.py requirements.txt .streamlit/    # Streamlit dashboard (streamlit run dashboard.py)
+docs/RESEARCH.md                             # what might give an edge, and the evidence
+tests/
+```
