@@ -36,3 +36,22 @@ def decide(p, yes_ask, no_ask, secs_left, threshold=None, contracts=None):
     if e[side] <= threshold:
         return None
     return side, (yes_ask if side == "yes" else no_ask), e[side]
+
+
+def signal(p, yes_ask, no_ask, secs_left, threshold=None, contracts=None):
+    """Dashboard view of `decide` (paper signal only; never places orders).
+
+    Returns {"action": "UP · BUY YES" | "DOWN · BUY NO" | "NO EDGE", "side", "price", "edge",
+    "best_edge", "grade"}. Grade A if edge >= 2x threshold, else B.
+    """
+    threshold = config.EDGE_THRESHOLD if threshold is None else threshold
+    e = edges(p, yes_ask, no_ask, contracts) if p is not None else {}
+    best = max(e.values()) if e else None
+    d = decide(p, yes_ask, no_ask, secs_left, threshold, contracts)
+    if d is None:
+        return {"action": "NO EDGE", "side": None, "price": None, "edge": None,
+                "best_edge": best, "grade": None}
+    side, price, edge = d
+    return {"action": "UP · BUY YES" if side == "yes" else "DOWN · BUY NO", "side": side,
+            "price": price, "edge": edge, "best_edge": best,
+            "grade": "A" if edge >= 2 * threshold else "B"}

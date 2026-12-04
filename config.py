@@ -35,3 +35,9 @@ MIN_SECONDS_LEFT = _get("MIN_SECONDS_LEFT", 60.0, float)
 REPORTS_DIR = ROOT / "reports"
 MODELS_DIR = ROOT / "models"
 TIMEZONE = "America/New_York"
+
+# TradingView tab in dashboard.py (free Advanced Chart widget)
+TV_SYMBOL = _get("TV_SYMBOL", "COINBASE:BTCUSD")
+TV_INTERVAL = _get("TV_INTERVAL", "1")
+TV_TIMEZONE = _get("TV_TIMEZONE", TIMEZONE)
+TV_STUDIES = [x.strip() for x in _get("TV_STUDIES", "Volume,VWAP,RSI").split(",") if x.strip()]

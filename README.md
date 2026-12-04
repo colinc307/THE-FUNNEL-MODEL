@@ -48,7 +48,7 @@ python -m pytest -q                # fee + feature tests should all pass
 | 2. Model | `python model.py` | Walk-forward report, `reports/calibration.png`, saves `models/`. Add `--use-market` to let ML see the price. |
 | 3. Backtest | `python backtest.py --model baseline` (or `lr`, `gbm`) | One trade per window, fills at the ask, real fee formula, threshold sensitivity table. |
 | 4. Paper | `python paper.py --model baseline` | Second terminal, while the recorder runs. Logs hypothetical fills at the ask. |
-| 5. Dashboard | `streamlit run dashboard.py` | Live BTC vs target, countdown, market vs model, results grid, paper P&L. |
+| 5. Dashboard | `streamlit run dashboard.py` | Live trading-style view (below). Works on its own; the recorder fills the lower section. |
 
 Re-run `model.py` periodically as data accumulates. `paper.py` with `lr`/`gbm` uses the
 latest saved models.
@@ -67,9 +67,42 @@ model.py           Phase 2 walk-forward eval: market vs baseline vs LR vs LightG
 strategy.py        entry rule: model prob − ask − fee > threshold
 backtest.py        Phase 3 backtest
 paper.py           Phase 3 live paper trading
-dashboard.py       Phase 4 Streamlit
-tests/             pytest for fees, features, strategy
+dashboard.py       Phase 4 Streamlit live dashboard
+orderflow.py       order-flow math for the dashboard (aggressor side, pressure, CVD)
+tests/             pytest for fees, features, strategy, order flow
 ```
+
+## Live dashboard (Funnel Model)
+
+```bash
+streamlit run dashboard.py        # opens http://localhost:8501
+```
+
+**Paper signals only.** It reads public market data and has no way to place an order.
+
+- **Live price (1 s):** composite of Coinbase, Kraken and Bitstamp from `feeds.py`, distance to the
+  target, countdown and Kalshi YES bid/ask.
+- **Chart tabs:**
+  - *Live chart (target line):* Coinbase 1-minute candles, the target line, the current window
+    shaded, and the 1-second live price.
+  - *TradingView:* the free Advanced Chart widget. Set `TV_SYMBOL`, `TV_INTERVAL`, `TV_TIMEZONE`
+    and `TV_STUDIES` in `.env`.
+- **P(UP) gauge:** the model selector is in the sidebar. `baseline` is recomputed live with
+  `features.baseline_prob`. `lr` / `gbm` use `models/` from `model.py` and need `recorder.py` running.
+  The white mark is the market mid.
+- **Order-flow pressure:** Coinbase public trades, paged with the `cb-after` cursor and kept in the
+  session. Coinbase reports the *maker* side, so `side="sell"` counts as an aggressive **buy**.
+  - The gauge runs from −100 to +100 over the last 2 minutes.
+  - 1m / 5m / since-open volumes, 15-second buy/sell bars, and CVD since the window opened.
+- **Signal card:** uses `strategy.decide`, so the trigger is model P − ask − fee > threshold.
+  - Shows `UP · BUY YES`, `DOWN · BUY NO` or `NO EDGE`.
+  - Grade A if the edge is at least 2× the threshold, otherwise B.
+  - Order flow is shown as context only (confirms / disagrees / neutral) and never changes the grade.
+- **Lower section:** recent results grid, recorder stats and paper P&L, read from the recorder's
+  database.
+
+The dark theme is in `.streamlit/config.toml`. For the full picture, run `python recorder.py` (and
+optionally `python paper.py`) in other terminals.
 
 ## Modelling notes
 
