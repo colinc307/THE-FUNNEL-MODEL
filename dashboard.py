@@ -2,6 +2,7 @@
 import os
 import time
 
+import altair as alt
 import pandas as pd
 import streamlit as st
 
@@ -28,23 +29,35 @@ if row is None or pd.isna(row.get("ticker")):
 else:
     age = time.time() - row["ts"]
     left = max(int(row["secs_left"] - age), 0)
-    c = st.columns(5)
-    c[0].metric("BTC (composite)", f"${row['spot_composite']:,.2f}",
-                f"{row['dist_usd']:+,.2f} vs target")
-    c[1].metric("Target", f"${row['floor_strike']:,.2f}")
+    def px(x):  # Kalshi prices use 0.1c ticks below 10c / above 90c
+        return f"{x:.3f}" if x < 0.10 or x > 0.90 else f"{x:.2f}"
+
+    c = st.columns(3)
+    c[0].metric("BTC (composite)", f"${row['spot_composite']:,.0f}",
+                f"{row['dist_usd']:+,.0f} vs target")
+    c[1].metric("Target", f"${row['floor_strike']:,.0f}")
     c[2].metric("Countdown", f"{left // 60:02d}:{left % 60:02d}")
-    c[3].metric("Market P(up) (mid)", f"{row['mid']:.1%}",
-                f"bid {row['yes_bid']:.2f} / ask {row['yes_ask']:.2f}", delta_color="off")
-    c[4].metric(f"Model P(up) ({MODEL})", f"{row['model_prob']:.1%}",
+    c = st.columns(3)
+    c[0].metric("Market P(up) (mid)", f"{row['mid']:.1%}",
+                f"bid {px(row['yes_bid'])} / ask {px(row['yes_ask'])}", delta_color="off")
+    c[1].metric(f"Model P(up) ({MODEL})", f"{row['model_prob']:.1%}",
                 f"{row['model_prob'] - row['mid']:+.1%} vs market")
-    st.caption(f"{row['ticker']} · data {age:.0f}s old · {int(row['feeds_ok'])}/3 feeds")
+    c[2].metric("Feeds", f"{int(row['feeds_ok'])}/3", f"data {age:.0f}s old", delta_color="off")
+    st.caption(row["ticker"])
 
     hist = pd.read_sql("SELECT ts, spot_composite, floor_strike FROM snapshots WHERE ticker=? "
                        "ORDER BY ts", conn, params=(row["ticker"],))
     hist["time"] = pd.to_datetime(hist["ts"], unit="s", utc=True).dt.tz_convert(config.TIMEZONE)
     st.subheader("BTC vs target (this window)")
-    st.line_chart(hist.set_index("time")[["spot_composite", "floor_strike"]]
-                  .rename(columns={"spot_composite": "BTC", "floor_strike": "Target"}))
+    long = hist.rename(columns={"spot_composite": "BTC", "floor_strike": "Target"}).melt(
+        id_vars="time", value_vars=["BTC", "Target"], var_name="series", value_name="price")
+    st.altair_chart(
+        alt.Chart(long).mark_line().encode(
+            x=alt.X("time:T", title=None),
+            y=alt.Y("price:Q", title="USD", scale=alt.Scale(zero=False)),
+            color=alt.Color("series:N", title=None),
+            strokeDash=alt.StrokeDash("series:N", legend=None)),
+        use_container_width=True)
 
 left_col, right_col = st.columns(2)
 with left_col:
