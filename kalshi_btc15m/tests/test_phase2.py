@@ -109,3 +109,22 @@ def test_flow_requires_coverage(tmp_path):
     out = add_live_extras(conn, rows, t0 - 10)
     assert abs(out["flow60"].iloc[0] - 0.5) < 1e-9      # (3-1)/(3+1)
     assert np.isnan(out["flow300"].iloc[0])
+
+
+def test_live_rows_empty_book_side(tmp_path):
+    """A snapshot with no YES bid (empty side near close) must not crash the predictor."""
+    import time
+    from btc15m import db
+    from btc15m.features import live_rows
+    conn = db.connect(str(tmp_path / "e.sqlite"))
+    now = time.time()
+    close = (int(now) // 900 + 1) * 900
+    for t in range(int(now) - 1800, int(now) + 1):
+        db.insert_spot(conn, t, [{"source": "x", "bid": 100.0, "ask": 100.2}],
+                       {"mean_mid": 100.1 + (t % 7) * 0.01, "median_mid": 100.1, "n_feeds": 3, "sources": "x"})
+    db.upsert_market(conn, {"ticker": "T", "open_ts": close - 900, "close_ts": close, "floor_strike": 100.0})
+    db.insert_snapshot(conn, {"ts": now, "ticker": "T", "secs_left": close - now, "floor_strike": 100.0,
+                              "yes_bid": None, "yes_ask": 0.001, "no_bid": 0.999, "no_ask": None,
+                              "yes_bid_size": None, "no_bid_size": 5.0, "spot_composite": 100.1, "n_feeds": 3})
+    df = live_rows(conn, since=now - 1, settled_only=False)
+    assert len(df) == 1 and not bool(df["mkt_valid"].iloc[0]) and np.isfinite(df["p_base"].iloc[0])

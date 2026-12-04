@@ -141,10 +141,23 @@ def robust_sigma(d: pd.DataFrame) -> pd.Series:
     return both.fillna(b).fillna(a).fillna(d["sig5"]).fillna(d["sig1"])
 
 
+NUMERIC_COLS = ("ts", "close_ts", "open_ts", "strike", "spot", "yes_bid", "yes_ask", "yes_bid_size",
+                "no_bid_size", "volume", "obs_avg")
+
+
+def _numeric(d: pd.DataFrame) -> pd.DataFrame:
+    """SQLite NULLs (e.g. an empty side of the Kalshi book near close) make pandas read a column
+    as `object` when no row has a number, and numpy maths on object columns fails. Force floats."""
+    for c in NUMERIC_COLS:
+        if c in d:
+            d[c] = pd.to_numeric(d[c], errors="coerce")
+    return d
+
+
 def finish_features(df: pd.DataFrame) -> pd.DataFrame:
     """Derived features common to every source. Expects: ts, close_ts, strike, spot, sig*, mom*,
     yes_bid, yes_ask (optional obs_avg)."""
-    d = df.copy()
+    d = _numeric(df.copy())
     d["secs_left"] = d["close_ts"] - d["ts"]
     d["dist"] = d["spot"] - d["strike"]
     d["dist_pct"] = d["dist"] / d["strike"] * 100
@@ -216,6 +229,7 @@ def live_rows(conn: sqlite3.Connection, since: float | None = None, settled_only
     rows = pd.read_sql(q, conn, params=params)
     if rows.empty:
         return rows
+    rows = _numeric(rows)
     t0 = rows["ts"].min() - 2 * 3600
     mf = minute_features(live_spot_minutes(conn, since=t0))
     rows = _attach_minute_feats(rows, mf)
