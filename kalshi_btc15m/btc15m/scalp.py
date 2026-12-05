@@ -63,10 +63,7 @@ class ScalpRule:
 
 
 LIVE_SCALPS = [
-    ScalpRule("scalp_40-60_to_75"),
-    ScalpRule("scalp_40-60_to_85", take_profit=0.85),
     ScalpRule("scalp_25-40_to_55", entry_lo=0.25, entry_hi=0.40, take_profit=0.55),
-    ScalpRule("scalp_random_control", direction="random", use_zones=False),   # no-skill benchmark
     # the usual trade: buy ~40, sell 60-70
     ScalpRule("scalp_40-50_to_65", entry_lo=0.40, entry_hi=0.50, take_profit=0.65),
     # let winners run, sell on a reversal (flow + momentum against, zone break) or a 7c pullback
@@ -380,12 +377,14 @@ class ScalpBook:
                               "pnl=? WHERE id=?", (time.time(), float(won), pnl, x["id"]))
 
 
-def live_summary(conn) -> list[dict]:
+def live_summary(conn, active: list[str] | None = None) -> list[dict]:
+    """Per-strategy live record, only for strategies still running (old trades stay in the DB)."""
     conn.executescript(SCALP_SCHEMA)
+    names = set(active if active is not None else (r.name for r in LIVE_SCALPS))
     return [dict(r) for r in conn.execute(
         "SELECT strategy, COUNT(*) trades, SUM(exit_ts IS NOT NULL) closed, "
         "AVG(CASE WHEN exit_ts IS NOT NULL THEN exit_reason='take_profit' END) tp_rate, "
         "AVG(CASE WHEN exit_ts IS NOT NULL THEN pnl > 0 END) win_rate, SUM(pnl) pnl, "
         "SUM(CASE WHEN exit_ts IS NOT NULL AND pnl > 0 THEN 1 ELSE 0 END) wins, "
         "SUM(CASE WHEN exit_ts IS NOT NULL AND pnl <= 0 THEN 1 ELSE 0 END) losses "
-        "FROM paper_scalps GROUP BY strategy ORDER BY strategy").fetchall()]
+        "FROM paper_scalps GROUP BY strategy ORDER BY strategy").fetchall() if r["strategy"] in names]

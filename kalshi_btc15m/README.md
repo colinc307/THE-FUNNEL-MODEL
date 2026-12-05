@@ -77,7 +77,7 @@ Updates every second over Server-Sent Events. Panels:
   they improve out-of-sample accuracy (there is little published evidence that they do at 15 minutes).
 * **Scalps** (sell early instead of holding to settlement): buy the side the market-free model favours
   when its ask is inside a band, sell at the bid when it reaches a take-profit, taker fee on both legs.
-  Live paper strategies: 40-60c -> 75c, 40-60c -> 85c, 25-40c -> 55c, plus a coin-flip control.
+  Live paper strategies: 25-40c -> 55c, 40-50c -> 65c, reversal exits, scalp-model and graded setups.
   Backtest every band/take-profit/stop combination with `btc15m scalp` (also run by `btc15m train`;
   writes `reports/scalp_report.md`). In a fair market a scalp is worth about zero before costs, so a
   rule only has an edge if it beats its RANDOM row and its whole confidence interval is above zero.
