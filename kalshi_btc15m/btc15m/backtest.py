@@ -117,5 +117,5 @@ def report(oos: pd.DataFrame, path: str, model_cols: list[str]) -> pd.DataFrame:
             f"{r['avg_pnl_per_contract']:+.4f} [{r['pnl_ci_lo']:+.4f}, {r['pnl_ci_hi']:+.4f}] | "
             f"{r['total_pnl']:+,.0f} | {r['max_drawdown']:,.0f} |")
     from pathlib import Path
-    Path(path).write_text("\n".join(lines) + "\n")
+    Path(path).write_text("\n".join(lines) + "\n", encoding="utf-8")
     return sw

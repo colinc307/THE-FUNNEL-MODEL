@@ -200,5 +200,5 @@ def review(conn, out_path: str | None = None) -> str:
     text = "\n".join(lines) + "\n"
     if out_path:
         Path(out_path).parent.mkdir(parents=True, exist_ok=True)
-        Path(out_path).write_text(text)
+        Path(out_path).write_text(text, encoding="utf-8")
     return text

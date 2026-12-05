@@ -263,7 +263,7 @@ def write_report(path, df, scores, buckets, mcal, meta) -> None:
     lines += ["", "## Residual LightGBM feature importance (gain): what moves it away from the market", ""]
     lines += [f"- {k}: {v}" for k, v in list(meta["lgbm_importance"].items())[:12]]
     lines += ["", "![calibration](calibration.png)", ""]
-    Path(path).write_text("\n".join(lines))
+    Path(path).write_text("\n".join(lines), encoding="utf-8")
 
 
 def load_models(models_dir: str) -> dict | None:

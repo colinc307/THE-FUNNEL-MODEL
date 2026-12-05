@@ -59,11 +59,11 @@ def fit(conn, min_windows: int = 30) -> dict | None:
 
 
 def save(res: dict) -> None:
-    WEIGHTS_PATH.write_text(json.dumps(res, indent=1))
+    WEIGHTS_PATH.write_text(json.dumps(res, indent=1), encoding="utf-8")
 
 
 def load() -> dict | None:
     try:
-        return json.loads(WEIGHTS_PATH.read_text())
+        return json.loads(WEIGHTS_PATH.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None

@@ -61,7 +61,7 @@ def cmd_train(args, s: Settings) -> None:
     setup_logging(False)
     logging.getLogger("btc15m.model").setLevel(logging.INFO)
     meta = model.train_and_report(db.connect(s.db_path), args.reports, args.models)
-    print(open(f"{args.reports}/phase2_report.md").read())
+    print(open(f"{args.reports}/phase2_report.md", encoding="utf-8").read())
     print(f"champion: {meta['champion']}  (models saved to {args.models}/models.pkl)")
 
 
@@ -124,9 +124,9 @@ def cmd_improve(args, s: Settings) -> None:
     holes = rev.split("## Holes found", 1)[-1].strip()
     lines += ["- holes:", *["  " + h for h in holes.splitlines() if h.strip()], ""]
     log_path = Path(args.reports) / "improvement_log.md"
-    old = log_path.read_text() if log_path.exists() else "# Improvement log\n\n"
+    old = log_path.read_text(encoding="utf-8") if log_path.exists() else "# Improvement log\n\n"
     head, _, rest = old.partition("\n\n")
-    log_path.write_text(head + "\n\n" + "\n".join(lines) + "\n" + rest)
+    log_path.write_text(head + "\n\n" + "\n".join(lines) + "\n" + rest, encoding="utf-8")
     print("\n".join(lines))
 
 
@@ -164,6 +164,11 @@ def cmd_status(args, s: Settings) -> None:
 
 
 def main(argv: list[str] | None = None) -> None:
+    for stream in (sys.stdout, sys.stderr):   # Windows cp1252 consoles/log files: replace, never crash
+        try:
+            stream.reconfigure(errors="replace")
+        except (AttributeError, ValueError):
+            pass
     p = argparse.ArgumentParser(prog="btc15m", description="Kalshi KXBTC15M research (paper only)")
     p.add_argument("--db", help="SQLite path (default data/btc15m.sqlite)")
     sub = p.add_subparsers(dest="cmd", required=True)

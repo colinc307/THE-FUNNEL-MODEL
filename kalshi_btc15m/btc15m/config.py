@@ -11,7 +11,7 @@ ROOT = Path(__file__).resolve().parent.parent
 def load_dotenv(path: Path) -> None:
     """Read KEY=VALUE lines from a .env file into os.environ (existing variables win)."""
     try:
-        lines = Path(path).read_text().splitlines()
+        lines = Path(path).read_text(encoding="utf-8-sig").splitlines()
     except OSError:
         return
     for line in lines:
