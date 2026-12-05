@@ -88,6 +88,13 @@ Updates every second over Server-Sent Events. Panels:
   live taker buy/sell share and book imbalance as live data accumulates). It says SCALP only when
   expected profit >= +2c, P(hit) >= 55% and order flow is not pushing the other way. Trained by
   `btc15m train` and every day by `btc15m daily`; walk-forward results are in `reports/scalp_report.md`.
+* **Swings and reversal exits**: besides the fixed bands (25-40c -> 55c, 40-60c -> 75c, 40-50c -> 65c)
+  the scalp model scores a +10c and a +20c swing at ANY price (e.g. YES at 15c -> 25c) and says so when
+  it expects that move before time runs out. Reversal exits: once a position is 5c+ in profit it is
+  sold when taker flow and 1-min momentum both turn against it, or a support/resistance zone breaks
+  against it; a trailing stop sells after a 7c pullback from the best bid. The "Exit watch" on the
+  dashboard applies the same rules to a position you already hold: HOLD or SELL, with the reason.
+  `btc15m scalp` backtests fixed targets against reversal exits (and coin-flip versions of each).
 * **Daily scoreboard** (`btc15m daily`, every night): stores each model's live hit rate (UP/DOWN call
   10 / 5 / 1 min before close) and Brier vs the Kalshi price, and each paper strategy's trades, wins,
   losses, take-profit hits and P&L, by UTC day (`model_daily`, `strategy_daily` tables;

@@ -21,8 +21,20 @@ def test_outcomes_match_paper_scalp_rules():
     assert low_yes.hit == 1
     fees = fee_per_contract(0.31, 100) + fee_per_contract(0.55, 100)        # sold at the .55 bid
     assert low_yes.pnl == pytest.approx(0.55 - 0.31 - fees)
-    # NO was 1-.29=.71 at the start: outside both bands -> no NO setup at row 0
-    assert not ((ds.side == "NO") & (ds.ts == 0)).any()
+    # NO was 1-.29=.71 at the start: outside the fixed bands, but a swing setup (+10c -> .81, +20c -> .91 n/a)
+    no0 = ds[(ds.side == "NO") & (ds.ts == 0)]
+    assert set(no0.band) == {"swing10", "swing20"}
+    s10 = no0[no0.band == "swing10"].iloc[0]
+    assert s10.tp_gap == pytest.approx(0.10) and s10.hit == 0            # NO bid only fell; YES settled
+    assert s10.pnl == pytest.approx(-0.71 - fee_per_contract(0.71, 100))
+
+
+def test_swing_targets_any_price():
+    b = sm.BANDS[3]
+    assert b.target(0.15) == pytest.approx(0.25) and sm.BANDS[4].target(0.15) == pytest.approx(0.35)
+    ds = sm.build_dataset(rows("S", [0.12, 0.18, 0.27, 0.30], y=0))      # YES 13c -> bid 26c: +10c swing hits
+    s = ds[(ds.side == "YES") & (ds.band == "swing10") & (ds.ts == 0)].iloc[0]
+    assert s.hit == 1 and s.pnl == pytest.approx(0.26 - 0.13 - fee_per_contract(0.13, 100) - fee_per_contract(0.26, 100))
 
 
 def test_features_are_mirrored_for_the_side_bought():

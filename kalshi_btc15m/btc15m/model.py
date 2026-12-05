@@ -117,7 +117,8 @@ def walk_forward(df: pd.DataFrame, min_train_days=21, test_days=7, embargo_s=360
         train = df[df["close_ts"] < cut - embargo_s]
         if len(test) and train["ticker"].nunique() > 300:
             # price-action columns ride along so `btc15m scalp` can apply the zone filter out-of-sample
-            extra = [c for c in ("spot", "strike", "res_level", "sup_level", "brk_up_ago", "brk_dn_ago")
+            extra = [c for c in ("spot", "strike", "res_level", "sup_level", "brk_up_ago", "brk_dn_ago",
+                                 "zmom1", "clv3")
                      if c in test]
             pred = test[["ts", "ticker", "close_ts", "secs_left", "y", "mid", "yes_bid", "yes_ask",
                          "p_base", "source"] + extra].copy()

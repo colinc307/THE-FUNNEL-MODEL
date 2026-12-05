@@ -52,14 +52,26 @@ class Band:
     name: str
     lo: float
     hi: float
-    tp: float
+    tp: float | None          # fixed take-profit, or None for a swing target relative to the entry
+    gap: float | None = None  # swing: take-profit = entry + gap
+
+    def target(self, entry: float) -> float:
+        return self.tp if self.tp is not None else min(round(entry + self.gap, 4), 0.99)
+
+    def label(self) -> str:
+        if self.tp is not None:
+            return f"{self.name} {self.lo*100:.0f}-{self.hi*100:.0f}c -> {self.tp*100:.0f}c"
+        return f"{self.name} any price {self.lo*100:.0f}-{self.hi*100:.0f}c -> +{self.gap*100:.0f}c"
 
 
-BANDS = (Band("low", 0.25, 0.40, 0.55), Band("mid", 0.40, 0.60, 0.75))
+BANDS = (Band("low", 0.25, 0.40, 0.55), Band("mid", 0.40, 0.60, 0.75),
+         Band("mid65", 0.40, 0.50, 0.65),      # the usual "buy ~40, sell 60-70" trade
+         # swings at ANY price: will this side's bid push +10c / +20c before time runs out?
+         Band("swing10", 0.05, 0.89, None, 0.10), Band("swing20", 0.05, 0.79, None, 0.20))
 MIN_LEFT, MAX_LEFT, EXIT_SECS, CONTRACTS = 240, 840, 60, 100
 
 FEATURES = [
-    "entry", "tp_gap", "band_low", "secs_left",
+    "entry", "tp_gap", "band_low", "band_mid65", "swing_gap", "secs_left",
     "f_z", "f_logit_base", "f_logit_mid", "f_mom1", "f_mom5", "f_mom15",
     "vol_ratio", "vr_sig1", "vr_sig15", "vr_pk15", "spread",
     "z_against", "z_support", "brk_for", "brk_against", "block",
@@ -75,7 +87,8 @@ def side_features(r: dict, side: str, entry: float, band: Band) -> dict:
     g = lambda k: float(r[k]) if k in r and r[k] is not None and np.isfinite(r[k]) else np.nan
     up = side == "YES"
     return {
-        "entry": entry, "tp_gap": band.tp - entry, "band_low": float(band.name == "low"),
+        "entry": entry, "tp_gap": band.target(entry) - entry, "band_low": float(band.name == "low"),
+        "band_mid65": float(band.name == "mid65"), "swing_gap": band.gap or 0.0,
         "secs_left": g("secs_left"),
         "f_z": s * g("z_base"), "f_logit_base": s * g("logit_base"), "f_logit_mid": s * g("logit_mid"),
         "f_mom1": s * g("zmom1"), "f_mom5": s * g("zmom5"), "f_mom15": s * g("zmom15"),
@@ -105,7 +118,7 @@ def candidates(r: dict) -> list[tuple[str, Band, float]]:
     return out
 
 
-def _outcome(side, entry, band, future, y):
+def _outcome(side, entry, tp, future, y):
     """Simulate one scalp on the window's later rows. Returns (hit, pnl per contract)."""
     fee_in = fee_per_contract(entry, CONTRACTS)
     for f in future:
@@ -113,7 +126,7 @@ def _outcome(side, entry, band, future, y):
         bid = yb if side == "YES" else (None if ya is None else 1 - ya)
         if bid is None or not np.isfinite(bid):
             continue
-        if bid >= band.tp:
+        if bid >= tp:
             return 1, bid - entry - fee_in - fee_per_contract(min(bid, 0.99), CONTRACTS)
         if f["secs_left"] <= EXIT_SECS:
             return 0, bid - entry - fee_in - (fee_per_contract(bid, CONTRACTS) if bid >= 0.01 else 0)
@@ -131,7 +144,7 @@ def build_dataset(df: pd.DataFrame) -> pd.DataFrame:
             if not (MIN_LEFT <= r["secs_left"] <= MAX_LEFT):
                 continue
             for side, band, ask in candidates(r):
-                hit, pnl = _outcome(side, ask, band, recs[i + 1:], r["y"])
+                hit, pnl = _outcome(side, ask, band.target(ask), recs[i + 1:], r["y"])
                 rows.append({**side_features(r, side, ask, band), "ticker": tk, "ts": r["ts"],
                              "close_ts": r["close_ts"], "side": side, "band": band.name,
                              "hit": hit, "pnl": pnl, "source": r.get("source")})
@@ -185,7 +198,7 @@ def report_lines(o: pd.DataFrame) -> list[str]:
         if ob.empty:
             continue
         coin = ob.groupby(["ticker"]).sample(1, random_state=1) if len(ob) else ob
-        lines.append(f"| {b.name} {b.lo*100:.0f}-{b.hi*100:.0f}c -> {b.tp*100:.0f}c | every setup (no model) "
+        lines.append(f"| {b.label()} | every setup (no model) "
                      + _stats(first_per_window(ob, np.ones(len(ob), bool))))
         lines.append(f"| | random setup per window " + _stats(coin))
         for thr in (0.0, 0.01, 0.02, 0.03, 0.05):
@@ -257,7 +270,7 @@ class LiveScalpModel:
         ep = self.bundle["pnl"].predict(X)
         i = int(np.argmax(ep))
         side, band, ask = cands[i]
-        return {"scalp_side": side, "scalp_band": band.name, "scalp_entry": ask, "scalp_tp": band.tp,
+        return {"scalp_side": side, "scalp_band": band.name, "scalp_entry": ask, "scalp_tp": band.target(ask),
                 "scalp_p_hit": float(ph[i]), "scalp_exp": float(ep[i])}
 
 
@@ -265,7 +278,7 @@ def scalp_signal(best: dict | None, buyers_1m, min_exp=0.02, min_p_hit=0.55) -> 
     """Scalp BUY only when the model expects a profit after both fees, the take-profit is
     likely, and taker order flow is not pushing the other way. Returns (side or None, checks)."""
     if not best:
-        return None, [("Scalp setup", False, "no side priced inside a band (25-40c or 40-60c)")]
+        return None, [("Scalp setup", False, "no setup right now (needs 4-14 min left and a side priced 5-89c)")]
     side = best["scalp_side"]
     checks = [("Expected profit", best["scalp_exp"] >= min_exp,
                f"{best['scalp_exp'] * 100:+.1f}c per contract after both fees (need +{min_exp * 100:.0f}c)"),

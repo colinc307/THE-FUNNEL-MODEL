@@ -66,3 +66,33 @@ def test_live_book_enters_exits_and_settles(tmp_path):
     book.settle()
     u = conn.execute("SELECT * FROM paper_scalps WHERE ticker='U'").fetchone()
     assert u["exit_reason"] == "settle" and u["pnl"] == pytest.approx(-0.50 * 100 - u["entry_fee"])
+
+
+def test_reversal_and_trailing_exits():
+    from btc15m.scalp import exit_decision, reversal_signal
+    rev = ScalpRule("rv", take_profit=0.90, reversal=True, trail_arm=0.10, trail=0.07, use_zones=False)
+    # in profit (+12c), sellers dominate and momentum turns -> reversal exit
+    row = {"buyers_1m": 0.30, "zmom1": -1.2}
+    assert reversal_signal("YES", row)[0] and not reversal_signal("NO", row)[0]
+    assert exit_decision(rev, "YES", 0.45, 0.57, 0.57, 400, row) == "reversal"
+    # not yet 5c in profit -> keep holding despite the reversal signs
+    assert exit_decision(rev, "YES", 0.45, 0.48, 0.48, 400, row) is None
+    # flow fine, but price fell 7c from its 70c best after arming -> trailing
+    calm = {"buyers_1m": 0.6, "zmom1": 0.3}
+    assert exit_decision(rev, "YES", 0.45, 0.63, 0.70, 400, calm) == "trailing"
+    assert exit_decision(rev, "YES", 0.45, 0.66, 0.70, 400, calm) is None
+    # a demand zone that just broke is enough on its own
+    assert exit_decision(rev, "YES", 0.45, 0.52, 0.52, 400, {"brk_dn_ago": 30}) == "reversal"
+    # no live flow (history): candle pressure proxy stands in
+    assert reversal_signal("NO", {"clv3": 0.5, "zmom1": 0.8})[0]
+
+
+def test_simulate_reversal_exit_takes_profit_before_the_drop():
+    w = window("R", [0.45, 0.55, 0.62, 0.50, 0.10], y=0)
+    w["zmom1"] = [0.5, 0.8, -1.0, -2.0, -2.0]
+    w["clv3"] = [0.2, 0.4, -0.6, -0.8, -0.8]
+    rv = ScalpRule("rv", take_profit=0.90, reversal=True, trail_arm=0.10, use_zones=False, min_secs_left=0)
+    t = simulate(w, rv)
+    assert t.reason[0] == "reversal" and t.exit[0] == pytest.approx(0.61)        # sold into the turn
+    fixed = simulate(w, ScalpRule("fx", take_profit=0.90, use_zones=False, min_secs_left=0, exit_secs=0))
+    assert fixed.reason[0] == "settle" and fixed.pnl_per_contract[0] < t.pnl_per_contract[0]

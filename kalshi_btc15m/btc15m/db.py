@@ -175,6 +175,9 @@ MIGRATIONS = [
     ("predictions", "scalp_p_hit", "REAL"),
     ("predictions", "scalp_exp", "REAL"),
     ("predictions", "scalp_signal", "TEXT"),
+    # reversal-exit inputs: 1-min momentum (z) and candle buying pressure
+    ("predictions", "zmom1", "REAL"),
+    ("predictions", "clv3", "REAL"),
 ]
 
 

@@ -48,8 +48,14 @@ class ScalpRule:
     exit_secs: float = 60              # sell at the bid at this time left; 0 = hold to settlement
     min_secs_left: float = 240         # leave time for the move
     max_secs_left: float = 840
-    direction: str = "model"           # "model" | "random"
+    direction: str = "model"           # "model" | "random" | "scalp_model"
+    # reversal-aware exits (instead of always waiting for the take-profit)
+    reversal: bool = False             # sell once in profit when flow + momentum turn against, or a zone breaks against
+    rev_min_profit: float = 0.05       # ...only after the bid is at least this far above the entry
+    trail_arm: float | None = None     # trailing stop: arms once the bid is this far above the entry
+    trail: float = 0.07                # ...then sells if the bid falls this far from its best level
     use_zones: bool = True             # require price action not to block the side
+    model_band: str | None = None      # direction="scalp_model": only that scalp-model setup (its own target)
     contracts: float = 100
     fee_coef: float = 0.07
 
@@ -59,9 +65,22 @@ LIVE_SCALPS = [
     ScalpRule("scalp_40-60_to_85", take_profit=0.85),
     ScalpRule("scalp_25-40_to_55", entry_lo=0.25, entry_hi=0.40, take_profit=0.55),
     ScalpRule("scalp_random_control", direction="random", use_zones=False),   # no-skill benchmark
+    # the usual trade: buy ~40, sell 60-70
+    ScalpRule("scalp_40-50_to_65", entry_lo=0.40, entry_hi=0.50, take_profit=0.65),
+    # let winners run, sell on a reversal (flow + momentum against, zone break) or a 7c pullback
+    ScalpRule("scalp_40-60_reversal", take_profit=0.90, reversal=True, trail_arm=0.10),
+    ScalpRule("scalp_25-40_reversal", entry_lo=0.25, entry_hi=0.40, take_profit=0.80, reversal=True, trail_arm=0.10),
     # the scalp model's own BUY signals (P(hit) + expected profit + order flow)
-    ScalpRule("scalp_model_25-40_to_55", entry_lo=0.25, entry_hi=0.40, take_profit=0.55, direction="scalp_model"),
-    ScalpRule("scalp_model_40-60_to_75", direction="scalp_model"),
+    ScalpRule("scalp_model_25-40_to_55", entry_lo=0.25, entry_hi=0.40, take_profit=0.55, direction="scalp_model",
+              model_band="low"),
+    ScalpRule("scalp_model_40-60_to_75", direction="scalp_model", model_band="mid"),
+    ScalpRule("scalp_model_40-50_to_65", entry_lo=0.40, entry_hi=0.50, take_profit=0.65, direction="scalp_model",
+              model_band="mid65"),
+    # swings at any price: take-profit = entry + 10c / + 20c (stored with the trade)
+    ScalpRule("scalp_model_swing_+10", entry_lo=0.05, entry_hi=0.89, take_profit=0.99, direction="scalp_model",
+              model_band="swing10"),
+    ScalpRule("scalp_model_swing_+20", entry_lo=0.05, entry_hi=0.79, take_profit=0.99, direction="scalp_model",
+              model_band="swing20"),
 ]
 
 
@@ -85,7 +104,7 @@ def choose_side(row: dict, r: ScalpRule, rng: np.random.Generator | None = None)
         side = "YES" if (rng or np.random.default_rng()).random() < 0.5 else "NO"
     elif r.direction == "scalp_model":      # the live scalp model's BUY (btc15m/scalp_model.py)
         side = row.get("scalp_signal")
-        if side not in ("YES", "NO"):
+        if side not in ("YES", "NO") or (r.model_band and row.get("scalp_band") != r.model_band):
             return None
     else:
         p = _f(row.get("p_model"))
@@ -107,6 +126,50 @@ def choose_side(row: dict, r: ScalpRule, rng: np.random.Generator | None = None)
     return side
 
 
+def reversal_signal(side: str, row: dict) -> tuple[bool, str]:
+    """Is the move turning against `side`? (signal, explanation)
+
+    against = (taker flow against AND 1-min momentum against) OR a zone just broke against.
+    Flow: live taker buy share over 1 min (sellers >= 60% hurts YES); without live flow (older
+    data) the candle buying-pressure proxy clv3 <= -0.3 for the side.
+    """
+    sgn = 1.0 if side == "YES" else -1.0
+    b = _f(row.get("buyers_1m"))
+    if b is not None:
+        share = b if side == "YES" else 1 - b
+        flow_against = share < 0.40
+        flow_txt = f"{'buyers' if side == 'YES' else 'sellers'} only {share:.0%} of 1-min taker volume"
+    else:
+        c = _f(row.get("clv3"))
+        flow_against = c is not None and sgn * c <= -0.3
+        flow_txt = "candles closing against the position" if flow_against else "candle pressure neutral"
+    m = _f(row.get("zmom1"))
+    mom_against = m is not None and sgn * m < -0.5
+    ago = _f(row.get("brk_dn_ago" if side == "YES" else "brk_up_ago"))
+    zone_against = ago is not None and ago <= 120
+    if zone_against:
+        return True, f"{'demand' if side == 'YES' else 'supply'} zone broke against the position {ago:.0f}s ago"
+    if flow_against and mom_against:
+        return True, f"{flow_txt} and 1-min momentum turned against"
+    return False, (flow_txt if flow_against else "momentum against, flow not" if mom_against
+                   else "flow and momentum still with the position")
+
+
+def exit_decision(r: ScalpRule, side: str, entry: float, bid: float, peak: float, secs_left, row: dict) -> str | None:
+    """Exit reason for an open scalp at this moment, or None to keep holding (backtest = live)."""
+    if bid >= r.take_profit:
+        return "take_profit"
+    if r.stop_drop is not None and bid <= entry - r.stop_drop:
+        return "stop"
+    if r.reversal and bid >= entry + r.rev_min_profit - 1e-9 and reversal_signal(side, row)[0]:
+        return "reversal"
+    if r.trail_arm is not None and peak >= entry + r.trail_arm - 1e-9 and bid <= peak - r.trail + 1e-9:
+        return "trailing"
+    if r.exit_secs and secs_left is not None and secs_left <= r.exit_secs:
+        return "time"
+    return None
+
+
 def bid_of(side: str, yes_bid, yes_ask):
     v = yes_bid if side == "YES" else (None if yes_ask is None else 1 - yes_ask)
     return _f(v)
@@ -124,7 +187,7 @@ def simulate(oos: pd.DataFrame, r: ScalpRule, seed: int = 0) -> pd.DataFrame:
     out = []
     for tk, g in d.groupby("ticker", sort=False):
         recs = g[need + [c for c in ("p_model", "p_base", "spot", "strike", "res_level", "sup_level",
-                                      "brk_up_ago", "brk_dn_ago") if c in g]].to_dict("records")
+                                      "brk_up_ago", "brk_dn_ago", "zmom1", "clv3") if c in g]].to_dict("records")
         entry = None
         for i, row in enumerate(recs):
             if r.min_secs_left <= row["secs_left"] <= r.max_secs_left:
@@ -137,17 +200,15 @@ def simulate(oos: pd.DataFrame, r: ScalpRule, seed: int = 0) -> pd.DataFrame:
         i, side, px = entry
         fee_in = _fee(px, r)
         exit_px, reason, fee_out, exit_left = None, "settle", 0.0, 0.0
+        peak = px
         for row in recs[i + 1:]:
             bid = bid_of(side, row["yes_bid"], row["yes_ask"])
             if bid is None:
                 continue
-            if bid >= r.take_profit:
-                exit_px, reason = bid, "take_profit"
-            elif r.stop_drop is not None and bid <= px - r.stop_drop:
-                exit_px, reason = bid, "stop"
-            elif r.exit_secs and row["secs_left"] <= r.exit_secs:
-                exit_px, reason = bid, "time"
-            if exit_px is not None:
+            peak = max(peak, bid)
+            why = exit_decision(r, side, px, bid, peak, row["secs_left"], row)
+            if why:
+                exit_px, reason = bid, why
                 fee_out, exit_left = _fee(exit_px, r), row["secs_left"]
                 break
         if exit_px is None:
@@ -176,13 +237,18 @@ def summarize(t: pd.DataFrame, n_boot: int = 2000, seed: int = 0) -> dict:
 
 def sweep_rules() -> list[ScalpRule]:
     rules = []
-    for lo, hi, tps in ((0.40, 0.60, (0.70, 0.75, 0.80, 0.85)), (0.25, 0.40, (0.50, 0.55, 0.60))):
+    for lo, hi, tps in ((0.40, 0.60, (0.70, 0.75, 0.80, 0.85)), (0.25, 0.40, (0.50, 0.55, 0.60)),
+                        (0.40, 0.50, (0.60, 0.65, 0.70))):
         for tp in tps:
             for stop in (None, 0.15):
                 base = ScalpRule(f"{lo*100:.0f}-{hi*100:.0f}c -> {tp*100:.0f}c" + (" stop -15c" if stop else ""),
                                  entry_lo=lo, entry_hi=hi, take_profit=tp, stop_drop=stop)
                 rules += [base, replace(base, name=base.name + " no zones", use_zones=False),
                           replace(base, name=base.name + " RANDOM", direction="random", use_zones=False)]
+    for lo, hi, tp in ((0.40, 0.60, 0.90), (0.25, 0.40, 0.80), (0.40, 0.50, 0.90)):
+        rev = ScalpRule(f"{lo*100:.0f}-{hi*100:.0f}c reversal exit (cap {tp*100:.0f}c)", entry_lo=lo, entry_hi=hi,
+                        take_profit=tp, reversal=True, trail_arm=0.10)
+        rules += [rev, replace(rev, name=rev.name + " RANDOM", direction="random", use_zones=False)]
     return rules
 
 
@@ -232,7 +298,7 @@ SCALP_SCHEMA = """
 CREATE TABLE IF NOT EXISTS paper_scalps (
     id INTEGER PRIMARY KEY, strategy TEXT NOT NULL, ticker TEXT NOT NULL, side TEXT,
     entry_ts REAL, entry_secs_left REAL, entry_price REAL, qty REAL, entry_fee REAL,
-    exit_ts REAL, exit_price REAL, exit_fee REAL, exit_reason TEXT, pnl REAL,
+    exit_ts REAL, exit_price REAL, exit_fee REAL, exit_reason TEXT, pnl REAL, peak REAL, tp REAL,
     UNIQUE(strategy, ticker)
 );
 """
@@ -245,6 +311,11 @@ class ScalpBook:
         self.conn, self.rules = conn, [replace(r, fee_coef=fee_coef) for r in rules]
         self.rng = np.random.default_rng()
         conn.executescript(SCALP_SCHEMA)
+        for col in ("peak", "tp"):   # databases created before reversal exits / swing targets
+            try:
+                conn.execute(f"ALTER TABLE paper_scalps ADD COLUMN {col} REAL")
+            except Exception:  # noqa: BLE001 - column already there
+                pass
 
     def on_prediction(self, pred: dict, snap: dict) -> None:
         tk, left = pred["ticker"], pred.get("secs_left")
@@ -264,19 +335,21 @@ class ScalpBook:
                 if qty < 1:
                     continue
                 fee = fee_per_contract(px, qty, r.fee_coef) * qty
+                tp = (_f(pred.get("scalp_tp")) or r.take_profit) if r.direction == "scalp_model" else r.take_profit
                 self.conn.execute(
                     "INSERT INTO paper_scalps (strategy, ticker, side, entry_ts, entry_secs_left, entry_price, qty, "
-                    "entry_fee) VALUES (?,?,?,?,?,?,?,?)", (r.name, tk, side, time.time(), left, px, qty, fee))
-                log.info("  ~ SCALP %-22s BUY %3s %4.0f @ %.2f (sell at %.2f)", r.name, side, qty, px, r.take_profit)
+                    "entry_fee, tp) VALUES (?,?,?,?,?,?,?,?,?)", (r.name, tk, side, time.time(), left, px, qty, fee, tp))
+                log.info("  ~ SCALP %-22s BUY %3s %4.0f @ %.2f (sell at %.2f)", r.name, side, qty, px, tp)
                 continue
             if pos["exit_ts"] is not None:
                 continue
             bid = bid_of(pos["side"], row["yes_bid"], ya)
             if bid is None:
                 continue
-            reason = ("take_profit" if bid >= r.take_profit else
-                      "stop" if r.stop_drop is not None and bid <= pos["entry_price"] - r.stop_drop else
-                      "time" if r.exit_secs and left is not None and left <= r.exit_secs else None)
+            peak = max(pos["peak"] or pos["entry_price"], bid)
+            self.conn.execute("UPDATE paper_scalps SET peak=? WHERE id=?", (peak, pos["id"]))
+            rr = replace(r, take_profit=pos["tp"]) if pos["tp"] else r
+            reason = exit_decision(rr, pos["side"], pos["entry_price"], bid, peak, left, row)
             if reason:
                 fee_out = fee_per_contract(bid, pos["qty"], r.fee_coef) * pos["qty"]
                 pnl = (bid - pos["entry_price"]) * pos["qty"] - pos["entry_fee"] - fee_out

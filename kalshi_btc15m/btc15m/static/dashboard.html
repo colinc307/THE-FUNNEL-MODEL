@@ -171,13 +171,16 @@ footer{color:var(--faint);font-size:12px;text-align:center;padding:0 20px 30px}
 
   <!-- SCALP SETUP -->
   <section class="card c4" aria-labelledby="h-scalp">
-    <h2 id="h-scalp">Scalp setup <small>buy 25-40c → sell 55c, or 40-60c → sell 75c</small></h2>
+    <h2 id="h-scalp">Scalp setup <small>bands (25-40→55, 40-60→75, 40-50→65) or a +10c / +20c swing at any price</small></h2>
     <div class="signal" id="scBox">
       <div class="big" id="scAction">WAITING</div>
       <div class="sub" id="scReason">-</div>
     </div>
     <ul class="checks" id="scChecks"></ul>
-    <div class="note">Learned from every past setup in these bands: chance the bid reaches the take-profit and profit per contract after both fees. Order flow must not push against it. Paper only.</div>
+    <h2 style="margin-top:12px">Exit watch <small>already holding? hold or sell now</small></h2>
+    <div id="scWatch" class="checks"></div>
+    <div id="scOpen" class="note"></div>
+    <div class="note">Learned from every past setup: chance the bid pushes to the target before time runs out, and profit per contract after both fees. Swings work at any price (e.g. 15¢ → 25¢). Order flow must not push against it. Paper only.</div>
   </section>
 
   <!-- LIVE CHART -->
@@ -401,7 +404,11 @@ function render(){
   $('scAction').className = 'big '+(SC.signal==='YES'?'up':SC.signal==='NO'?'down':'wait');
   $('scReason').textContent = !SC.trained ? 'Scalp model not trained yet: run `btc15m train`'
     : sb ? `${sb.scalp_side==='YES'?'UP':'DOWN'} · buy ≤ ${(sb.scalp_entry*100).toFixed(0)}¢ → sell at ${(sb.scalp_tp*100).toFixed(0)}¢ · ${pct(sb.scalp_p_hit,0)} chance · expected ${cents(sb.scalp_exp)}`
-    : 'no side priced inside a scalp band right now';
+    : 'no setup right now (needs 4-14 min left)';
+  const W=SC.watch||null;
+  $('scWatch').innerHTML = !W ? '<div class="muted">waiting for fresh data</div>' : ['YES','NO'].map(sd=>{const w=W[sd]; const sell=w.action==='SELL';
+    return `<li><span class="ic ${sell?'down':'up'}">${sell?'⚠':'✓'}</span><span>Holding ${sd==='YES'?'▲ UP (YES)':'▼ DOWN (NO)'} · bid ${w.bid==null?'--':(w.bid*100).toFixed(0)+'¢'}</span><span class="d"><b class="${sell?'down':'up'}">${w.action}</b> · ${esc(w.why)}</span></li>`;}).join('');
+  $('scOpen').innerHTML = (SC.open||[]).length ? 'Open paper scalps: '+SC.open.map(o=>`${esc(o.strategy.replace(/^scalp_/,''))} ${o.side} @ ${(o.entry_price*100).toFixed(0)}¢ (best bid ${((o.peak||o.entry_price)*100).toFixed(0)}¢)`).join(' · ') : '';
   $('scChecks').innerHTML = (SC.checks||[]).map(c=>`<li><span class="ic ${c.ok?'up':'down'}">${c.ok?'✓':'✗'}</span><span>${esc(c.name)}</span><span class="d">${esc(c.detail)}</span></li>`).join('');
 
   // pressure

@@ -303,6 +303,21 @@ class StateBuilder:
                     if fresh and pred.get("scalp_side") else None)
             side, checks = scalp_signal(best, pred.get("buyers_1m") if pred else None)
             scalp.update(best=best, signal=side, checks=[{"name": n, "ok": ok, "detail": d} for n, ok, d in checks])
+            # exit watch: if you are holding UP (YES) or DOWN (NO) right now, hold or sell?
+            if fresh:
+                from .scalp import bid_of, reversal_signal
+                ya, na = pred.get("yes_ask"), pred.get("no_ask")
+                watch = {}
+                for sd in ("YES", "NO"):
+                    bid = bid_of(sd, None if na is None else 1 - na, ya)
+                    rev, why = reversal_signal(sd, pred)
+                    late = (pred.get("secs_left") or 999) <= 90
+                    watch[sd] = {"bid": bid, "action": "SELL" if rev or late else "HOLD",
+                                 "why": "under 90 s left: the settlement average is forming" if late and not rev else why}
+                scalp["watch"] = watch
+                scalp["open"] = [dict(r) for r in self.conn.execute(
+                    "SELECT strategy, side, entry_price, qty, peak FROM paper_scalps "
+                    "WHERE ticker=? AND exit_ts IS NULL", (pred["ticker"],))]
         except Exception:  # noqa: BLE001
             log.exception("scalp card failed")
         tail = [{"ts": r["ts"], "price": r["mean_mid"]} for r in self.conn.execute(

@@ -188,7 +188,7 @@ class Predictor:
             # market-free view: models that never see the Kalshi price, then the baseline
             # performance-weighted blend of the market-free models (weights from btc15m daily)
             "p_model": None,
-            **{k: _f(x.get(k)) for k in ("spot", "strike", "res_level", "sup_level", "res_touches",
+            **{k: _f(x.get(k)) for k in ("zmom1", "clv3", "spot", "strike", "res_level", "sup_level", "res_touches",
                                          "sup_touches", "z_res", "z_sup", "brk_up_level",
                                          "brk_dn_level", "brk_up_ago", "brk_dn_ago")},
         }
