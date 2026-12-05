@@ -300,5 +300,7 @@ def live_summary(conn) -> list[dict]:
     return [dict(r) for r in conn.execute(
         "SELECT strategy, COUNT(*) trades, SUM(exit_ts IS NOT NULL) closed, "
         "AVG(CASE WHEN exit_ts IS NOT NULL THEN exit_reason='take_profit' END) tp_rate, "
-        "AVG(CASE WHEN exit_ts IS NOT NULL THEN pnl > 0 END) win_rate, SUM(pnl) pnl "
+        "AVG(CASE WHEN exit_ts IS NOT NULL THEN pnl > 0 END) win_rate, SUM(pnl) pnl, "
+        "SUM(CASE WHEN exit_ts IS NOT NULL AND pnl > 0 THEN 1 ELSE 0 END) wins, "
+        "SUM(CASE WHEN exit_ts IS NOT NULL AND pnl <= 0 THEN 1 ELSE 0 END) losses "
         "FROM paper_scalps GROUP BY strategy ORDER BY strategy").fetchall()]

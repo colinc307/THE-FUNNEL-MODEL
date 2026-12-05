@@ -149,10 +149,40 @@ def daily_cycle(args, s: Settings) -> None:
         asyncio.run(backfill.run(s, args.days, "all"))
     except Exception:  # noqa: BLE001 - offline / API hiccup: still retrain on what we have
         log.exception("daily: candle collection failed; retraining on the data already stored")
+    from . import db, stats
+    conn = db.connect(s.db_path)
+    ms, ss = stats.refresh(conn)               # each model's / strategy's outcomes, stored by day
+    write_scoreboard(conn, f"{args.reports}/scoreboard.md")
     log.info("daily: retraining on everything")
     cmd_improve(args, s)                       # retrain + review + improvement_log.md
+    w = stats.update_weights(conn, args.models)
+    log.info("daily: model-blend weights %s (%s)",
+             ", ".join(f"{m} {v:.2f}" for m, v in w["weights"].items()), w["basis"])
     scalp.report(scalp.load_oos(args.reports), f"{args.reports}/scalp_report.md")
     log.info("daily: done; the predictor picks up the new models automatically")
+
+
+def write_scoreboard(conn, path: str, days: int = 7) -> None:
+    """reports/scoreboard.md: the last `days` of per-model hit rates and per-strategy results."""
+    from pathlib import Path
+    from . import stats
+    h = stats.history(conn, days)
+    pct = lambda v: "" if v is None else f"{100 * v:.0f}%"
+    lines = [f"# Daily scoreboard (last {days} days, UTC, live only)", "",
+             "## Models: UP/DOWN call correct 10 / 5 / 1 min before close; Brier vs Kalshi price (negative = better)", "",
+             "| day | model | windows | 10 min | 5 min | 1 min | Brier vs market |", "|---|---|---|---|---|---|---|"]
+    for r in h["models"]:
+        bv = "" if r["brier_vs_mkt"] is None else f"{r['brier_vs_mkt']:+.4f}"
+        lines.append(f"| {r['day']} | {r['model']} | {r['windows']} | {pct(r['hit_10m'])} | {pct(r['hit_5m'])} | "
+                     f"{pct(r['hit_1m'])} | {bv} |")
+    lines += ["", "## Paper strategies", "", "| day | strategy | trades | wins | losses | win rate | hit TP | P&L |",
+              "|---|---|---|---|---|---|---|---|"]
+    for r in h["strategies"]:
+        wr = r["wins"] / r["trades"] if r["trades"] else None
+        lines.append(f"| {r['day']} | {r['strategy']} | {r['trades']} | {r['wins']} | {r['losses']} | {pct(wr)} | "
+                     f"{r['tp_hits'] if r['kind'] == 'scalp' else ''} | {r['pnl']:+,.2f} |")
+    Path(path).parent.mkdir(parents=True, exist_ok=True)
+    Path(path).write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
 def cmd_daily(args, s: Settings) -> None:

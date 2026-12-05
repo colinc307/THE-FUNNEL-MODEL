@@ -262,9 +262,21 @@ footer{color:var(--faint);font-size:12px;text-align:center;padding:0 20px 30px}
       <tbody id="paper"></tbody></table>
     <div class="note">“signal” trades only when the dashboard says BUY. Small samples mean nothing: wait for hundreds of trades.</div>
     <h2 style="margin-top:14px">Scalps <small>buy in a band, sell at the bid at the take-profit, fee on both legs</small></h2>
-    <table><thead><tr><th>Strategy</th><th class="r">Trades</th><th class="r">Closed</th><th class="r">Hit TP</th><th class="r">Win rate</th><th class="r">P&amp;L</th></tr></thead>
+    <table><thead><tr><th>Strategy</th><th class="r">Trades</th><th class="r">Wins</th><th class="r">Losses</th><th class="r">Win rate</th><th class="r">Hit TP</th><th class="r">P&amp;L</th></tr></thead>
       <tbody id="scalps"></tbody></table>
     <div class="note">“random_control” picks the side by coin flip: a scalp rule only has an edge if it beats that row. Backtest: <code>btc15m scalp</code>.</div>
+  </section>
+
+  <!-- ACCURACY OVER TIME -->
+  <section class="card c6" aria-labelledby="h-acc">
+    <h2 id="h-acc">Accuracy over time <small>daily, UTC days, live only (also reports/scoreboard.md)</small></h2>
+    <div class="note" style="margin:0 0 4px">Scalp win rate by day</div>
+    <svg id="accScalp" width="100%" height="150" role="img" aria-label="scalp win rate by day"></svg>
+    <div class="legend" id="accScalpLeg"></div>
+    <div class="note" style="margin:10px 0 4px">Model UP/DOWN call correct 5 min before close, by day</div>
+    <svg id="accModel" width="100%" height="150" role="img" aria-label="model hit rate by day"></svg>
+    <div class="legend" id="accModelLeg"></div>
+    <div class="note">Every night <code>btc15m daily</code> stores each model's and strategy's results, retrains on all data, and re-weights the market-free models by their last 7 days of live accuracy.</div>
   </section>
 
   <!-- SCREENSHOT -->
@@ -440,9 +452,15 @@ function render(){
      <td>${r.signal?`BUY ${r.signal} <span class="${r.signal_won?'up':'down'}">${r.signal_won?'won':'lost'}</span>`:'<span class="muted">waited</span>'}</td></tr>`).join('') || '<tr><td colspan="6" class="muted">none yet</td></tr>';
   $('paper').innerHTML = ((rec.paper)||[]).map(r=>`<tr><td>${esc(r.strategy)}</td><td class="r num">${r.trades}</td><td class="r num">${r.settled}</td><td class="r num">${r.win_rate==null?'--':pct(r.win_rate,0)}</td>
      <td class="r num ${r.pnl>0?'up':r.pnl<0?'down':''}">${r.pnl==null?'--':(r.pnl>=0?'+':'-')+fmtUsd(Math.abs(r.pnl))}</td></tr>`).join('') || '<tr><td colspan="5" class="muted">no paper trades yet</td></tr>';
-  $('scalps').innerHTML = ((rec.scalps)||[]).map(r=>`<tr><td>${esc(r.strategy.replace(/^scalp_/,''))}</td><td class="r num">${r.trades}</td><td class="r num">${r.closed}</td>
-     <td class="r num">${r.tp_rate==null?'--':pct(r.tp_rate,0)}</td><td class="r num">${r.win_rate==null?'--':pct(r.win_rate,0)}</td>
-     <td class="r num ${r.pnl>0?'up':r.pnl<0?'down':''}">${r.pnl==null?'--':(r.pnl>=0?'+':'-')+fmtUsd(Math.abs(r.pnl))}</td></tr>`).join('') || '<tr><td colspan="6" class="muted">no scalps yet</td></tr>';
+  $('scalps').innerHTML = ((rec.scalps)||[]).map(r=>`<tr><td>${esc(r.strategy.replace(/^scalp_/,''))}</td><td class="r num">${r.trades}</td><td class="r num up">${r.wins||0}</td><td class="r num down">${r.losses||0}</td>
+     <td class="r num">${r.win_rate==null?'--':pct(r.win_rate,0)}</td><td class="r num">${r.tp_rate==null?'--':pct(r.tp_rate,0)}</td>
+     <td class="r num ${r.pnl>0?'up':r.pnl<0?'down':''}">${r.pnl==null?'--':(r.pnl>=0?'+':'-')+fmtUsd(Math.abs(r.pnl))}</td></tr>`).join('') || '<tr><td colspan="7" class="muted">no scalps yet</td></tr>';
+
+  // accuracy over time
+  const SB = S.scoreboard||{};
+  const byKey=(rows,key,val)=>{const m={}; for(const r of rows){const v=val(r); if(v==null) continue; (m[r[key]]=m[r[key]]||[]).push([r.day,v]);} return m;};
+  drawDaily('accScalp','accScalpLeg', byKey((SB.strategies||[]).filter(r=>r.kind==='scalp'),'strategy',r=>r.trades?r.wins/r.trades:null), s=>s.replace(/^scalp_/,''));
+  drawDaily('accModel','accModelLeg', byKey((SB.models||[]).filter(r=>['market','model','base','lgbm_nomkt','lgbm_resid'].includes(r.model)),'model',r=>r.hit_5m), s=>({market:'Kalshi price',model:'model (blend)',base:'baseline',lgbm_nomkt:'LightGBM no-mkt',lgbm_resid:'LightGBM on mkt'})[s]||s);
 
   // summary strip
   const leanTxt = !lean.dir ? '—' : lean.confidence < 0.6 ? '◆ MIXED' : (lean.dir==='UP'?'▲ ':'▼ ')+lean.dir+' '+Math.round(lean.confidence*100)+'%';
@@ -510,6 +528,20 @@ function niceTicks(lo,hi,n){ const span=hi-lo, step0=span/n, mag=Math.pow(10,Mat
   const step=(r<1.5?1:r<3?2:r<7?5:10)*mag, out=[]; for(let v=Math.ceil(lo/step)*step; v<=hi+1e-9; v+=step) out.push(v); return out; }
 
 const P = {L:70, R:14, T:10};
+const PALETTE=['#3b82f6','#0aac23','#eb6263','#fbb315','#a78bfa','#22d3ee','#f472b6','#94a3b8'];
+function drawDaily(svgId, legId, series, label){
+  const svg=$(svgId), W=svg.clientWidth||520, Hh=150, L=34, R=8, T=8, B=20;
+  const names=Object.keys(series), days=[...new Set(names.flatMap(n=>series[n].map(p=>p[0])))].sort();
+  if(!days.length){ svg.innerHTML=`<text x="8" y="20" fill="${C.muted}" font-size="12">no settled live data yet: fills in after the first days of recording</text>`; $(legId).innerHTML=''; return; }
+  const X=i=>L+(days.length===1?(W-L-R)/2:i*(W-L-R)/(days.length-1)), Y=v=>T+(1-v)*(Hh-T-B);
+  let g=''; for(const v of [0,.25,.5,.75,1]){ g+=`<line x1="${L}" x2="${W-R}" y1="${Y(v)}" y2="${Y(v)}" stroke="${C.grid}"/><text x="${L-4}" y="${Y(v)+4}" fill="${C.faint}" font-size="10" text-anchor="end">${v*100}%</text>`; }
+  g+=`<line x1="${L}" x2="${W-R}" y1="${Y(.5)}" y2="${Y(.5)}" stroke="${C.faint}" stroke-dasharray="3 3"/>`;
+  days.forEach((d,i)=>{ if(days.length<=8||i%Math.ceil(days.length/8)===0) g+=`<text x="${X(i)}" y="${Hh-4}" fill="${C.faint}" font-size="10" text-anchor="${days.length>1&&i===days.length-1?'end':i===0&&days.length>1?'start':'middle'}">${d.slice(5)}</text>`; });
+  names.forEach((n,k)=>{ const col=PALETTE[k%PALETTE.length]; const pts=series[n].map(([d,v])=>[X(days.indexOf(d)),Y(v)]);
+    g+=`<polyline fill="none" stroke="${col}" stroke-width="2" points="${pts.map(p=>p.join(',')).join(' ')}"/>`+pts.map(p=>`<circle cx="${p[0]}" cy="${p[1]}" r="2.5" fill="${col}"/>`).join(''); });
+  svg.innerHTML=g;
+  $(legId).innerHTML=names.map((n,k)=>`<span><i class="sq" style="background:${PALETTE[k%PALETTE.length]}"></i>${esc(label(n))}</span>`).join('');
+}
 function drawPrice(){
   const cv=$('priceChart'); const [ctx,w,h]=setupCanvas(cv); ctx.clearRect(0,0,w,h);
   if(!H.ticker){ ctx.fillStyle=C.muted; ctx.fillText('waiting for the first window…',20,30); return; }

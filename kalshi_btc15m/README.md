@@ -88,6 +88,12 @@ Updates every second over Server-Sent Events. Panels:
   live taker buy/sell share and book imbalance as live data accumulates). It says SCALP only when
   expected profit >= +2c, P(hit) >= 55% and order flow is not pushing the other way. Trained by
   `btc15m train` and every day by `btc15m daily`; walk-forward results are in `reports/scalp_report.md`.
+* **Daily scoreboard** (`btc15m daily`, every night): stores each model's live hit rate (UP/DOWN call
+  10 / 5 / 1 min before close) and Brier vs the Kalshi price, and each paper strategy's trades, wins,
+  losses, take-profit hits and P&L, by UTC day (`model_daily`, `strategy_daily` tables;
+  `reports/scoreboard.md`; "Accuracy over time" on the dashboard). It then retrains on all data and
+  re-weights the market-free models (baseline, calibrated baseline, LightGBM without the market) by
+  their last 7 days of live accuracy (`models/weights.json`); the "model" probability is that blend.
 * **Pressure meter**: taker buy vs sell share over 30 s / 60 s / 5 min, and the Kalshi book.
 * **Live chart**: BTC vs target with the settlement minute shaded and 5 s order-flow bars;
   a second chart shows P(UP) from the Kalshi price and the experimental model through the window.

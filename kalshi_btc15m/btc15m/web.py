@@ -185,8 +185,17 @@ class StateBuilder:
         n_live = self.conn.execute(
             "SELECT COUNT(DISTINCT p.ticker) FROM predictions p JOIN markets m USING(ticker) "
             "WHERE m.result IS NOT NULL").fetchone()[0]
+        if now - getattr(self, "_stats_ts", 0) > 300:   # today's partial scoreboard, every 5 min
+            try:
+                from . import stats
+                stats.refresh(self.conn)
+            except Exception:  # noqa: BLE001
+                log.exception("scoreboard refresh failed")
+            self._stats_ts = now
+        from . import stats as _stats
         self._slow = {
             "zones": self.zones(now),
+            "scoreboard": _stats.history(self.conn),
             "recent": recent,
             "record": {
                 "windows_scored": n_live,

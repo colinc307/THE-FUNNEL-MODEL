@@ -107,6 +107,20 @@ class Predictor:
         self.scalp_model = LiveScalpModel(models_dir)
         self.recent_candidates: dict[str, list] = {}
 
+    def _weights(self) -> dict | None:
+        """models/weights.json (written daily from live accuracy), reloaded when it changes."""
+        path = os.path.join(self.models_dir, "weights.json")
+        try:
+            mt = os.path.getmtime(path)
+        except OSError:
+            return None
+        if getattr(self, "_w_mtime", None) != mt:
+            import json
+            with open(path, encoding="utf-8") as f:
+                self._w = json.load(f)
+            self._w_mtime = mt
+        return self._w
+
     def _maybe_reload(self) -> None:
         path = os.path.join(self.models_dir, "models.pkl")
         try:
@@ -172,11 +186,16 @@ class Predictor:
             "kalshi_imb": float(x["kalshi_imb"]) if np.isfinite(x.get("kalshi_imb", np.nan)) else None,
             "n_feeds": n_feeds, "ood": ",".join(ood) or None,
             # market-free view: models that never see the Kalshi price, then the baseline
-            "p_model": get("p_lgbm_nomkt") if get("p_lgbm_nomkt") is not None else p_base,
+            # performance-weighted blend of the market-free models (weights from btc15m daily)
+            "p_model": None,
             **{k: _f(x.get(k)) for k in ("spot", "strike", "res_level", "sup_level", "res_touches",
                                          "sup_touches", "z_res", "z_sup", "brk_up_level",
                                          "brk_dn_level", "brk_up_ago", "brk_dn_ago")},
         }
+        from .stats import blend
+        out["p_model"] = blend(out, self._weights())
+        if out["p_model"] is None:
+            out["p_model"] = p_base
         from .signal import evaluate as eval_signal
         hist = self.recent_candidates.setdefault(out["ticker"], [])
         sig = eval_signal(out, self.s, champion if (self.bundle and out["champion"] == champion) else None, len(self.s.sources), hist)
