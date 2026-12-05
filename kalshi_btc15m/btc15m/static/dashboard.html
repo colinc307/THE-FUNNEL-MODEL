@@ -59,6 +59,10 @@ main{padding:16px 20px 40px;display:grid;gap:16px;grid-template-columns:repeat(1
 canvas.chart{width:100%;display:block}
 .tip{position:absolute;pointer-events:none;background:#0b0c0e;border:1px solid var(--line);border-radius:8px;padding:8px 10px;font-size:12px;display:none;white-space:nowrap;z-index:3;box-shadow:0 6px 20px rgba(0,0,0,.4)}
 .legend{display:flex;gap:16px;flex-wrap:wrap;font-size:12px;color:var(--muted);margin-top:8px}
+.cbar{display:flex;gap:6px;align-items:center;margin:0 0 8px;flex-wrap:wrap}
+.cbar button{background:transparent;border:1px solid var(--grid,#333);color:var(--muted);border-radius:6px;padding:3px 10px;font:inherit;font-size:12px;cursor:pointer}
+.cbar button.on{color:var(--text,#eee);border-color:var(--blue)}
+#cHover{font-family:ui-monospace,monospace;font-size:12px;margin-left:8px}
 .legend i{display:inline-block;width:14px;height:3px;border-radius:2px;vertical-align:middle;margin-right:6px}
 .legend i.dash{background:repeating-linear-gradient(90deg,var(--muted) 0 4px,transparent 4px 7px)}
 .legend i.sq{height:10px;width:10px}
@@ -195,6 +199,24 @@ footer{color:var(--faint);font-size:12px;text-align:center;padding:0 20px 30px}
       <span><i class="sq" style="background:rgba(10,172,35,.35)"></i>Demand zone</span>
       <span><i class="sq" style="background:var(--up)"></i>Taker buys (5 s)</span>
       <span><i class="sq" style="background:var(--down)"></i>Taker sells (5 s)</span>
+    </div>
+  </section>
+
+  <!-- CANDLES -->
+  <section class="card c12" aria-labelledby="h-candles">
+    <h2 id="h-candles">Candles &amp; zones <small>scroll to zoom · drag to pan · double-click to reset</small></h2>
+    <div class="cbar">
+      <button class="tf on" data-tf="60">1m</button><button class="tf" data-tf="300">5m</button><button class="tf" data-tf="900">15m</button>
+      <button id="cReset">Reset / follow live</button>
+      <span id="cHover" class="muted"></span>
+    </div>
+    <canvas id="candleChart" height="440" aria-label="1-minute candles with supply and demand zones" style="width:100%;display:block;cursor:grab;touch-action:none"></canvas>
+    <div class="legend">
+      <span><i class="sq" style="background:var(--up)"></i>Up candle</span>
+      <span><i class="sq" style="background:var(--down)"></i>Down candle</span>
+      <span><i class="sq" style="background:rgba(235,98,99,.35)"></i>Supply zone (×touches)</span>
+      <span><i class="sq" style="background:rgba(10,172,35,.35)"></i>Demand zone</span>
+      <span><i class="sq" style="background:var(--orange)"></i>Each window's target</span>
     </div>
   </section>
 
@@ -485,7 +507,7 @@ function render(){
      <td class="r">${r[3]>=1e6?(r[3]/1e6).toFixed(2)+'M':(r[3]/1e3).toFixed(1)+'k'}</td></tr>`).join('') || '<tr><td colspan="5" class="muted">waiting for trades…</td></tr>';
   $('tapeNote').textContent = `${tp.n||0} trades in the last 60 s; listing prints of $${((tp.min_print_usd||0)/1000).toFixed(1)}k or more.`;
 
-  drawPrice(); drawProb(); drawFlow();
+  drawPrice(); drawProb(); drawFlow(); drawCandles();
 }
 
 function drawFlow(){
@@ -647,7 +669,86 @@ hover('probChart','probTip', t=>{
   const a=nearest(H.mid,t), b=nearest(H.model,t); if(!a&&!b) return null;
   return `<b class="num">${hhmmss((a||b)[0])} UTC</b>`+(a?`<br>Kalshi mid ${pct(a[1],1)}`:'')+(b&&b[2]!=null?`<br>Model ${pct(b[2],1)}`:'');
 });
-window.addEventListener('resize', ()=>{ if(S){ drawPrice(); drawProb(); drawFlow(); } });
+window.addEventListener('resize', ()=>{ if(S){ drawPrice(); drawProb(); drawFlow(); drawCandles(); } });
+
+// ---------- zoomable candles ----------
+const CV={tf:60, view:null, drag:null, hover:null, geo:null};
+function candleBars(){
+  const src=((S&&S.candles)||{}).bars||[], tf=CV.tf, out=new Map();
+  const add=(t,o,h,l,c)=>{ const k=Math.floor(t/tf)*tf, b=out.get(k);
+    if(!b) out.set(k,[k,o,h,l,c]); else { b[2]=Math.max(b[2],h); b[3]=Math.min(b[3],l); b[4]=c; } };
+  for(const [t,o,h,l,c] of src) add(t,o,h,l,c);
+  for(const p of ((S&&S.tail)||[])) { const v=p.price; if(v!=null) add(p.ts,v,v,v,v); }   // live seconds
+  return [...out.values()].sort((a,b)=>a[0]-b[0]);
+}
+function drawCandles(){
+  const cv=$('candleChart'); if(!cv) return; const [ctx,w,h]=setupCanvas(cv); ctx.clearRect(0,0,w,h);
+  const bars=candleBars(), tf=CV.tf, L=8, R=72, T=10, B=24, pw=w-L-R, ph=h-T-B;
+  if(!bars.length){ ctx.fillStyle=C.muted; ctx.font='12px sans-serif'; ctx.fillText('no candles yet: they fill in as the recorder runs',L+10,30); return; }
+  const lastT=bars[bars.length-1][0];
+  let [v0,v1] = CV.view || [lastT-89*tf, lastT+4*tf];
+  const vis=bars.filter(b=>b[0]+tf>=v0 && b[0]<=v1);
+  const X=t=>L+(t-v0)/(v1-v0)*pw, bw=Math.max(1,pw/((v1-v0)/tf)*0.7);
+  let lo=Infinity, hi=-Infinity; for(const b of vis){ lo=Math.min(lo,b[3]); hi=Math.max(hi,b[2]); }
+  const tg=((S.candles||{}).targets||[]).filter(t=>t[1]>=v0&&t[0]<=v1);
+  for(const t of tg){ lo=Math.min(lo,t[2]); hi=Math.max(hi,t[2]); }
+  if(!isFinite(lo)){ lo=bars[bars.length-1][3]; hi=bars[bars.length-1][2]; }
+  const pad=Math.max((hi-lo)*0.08,3); lo-=pad; hi+=pad;
+  const Y=v=>T+(hi-v)/(hi-lo)*ph;
+  CV.geo={v0,v1,L,pw,X,bars:vis};
+  ctx.font='11px ui-monospace,monospace'; ctx.textBaseline='middle';
+  // grid + right-axis prices
+  const step=niceStep((hi-lo)/6);
+  for(let v=Math.ceil(lo/step)*step; v<=hi; v+=step){ ctx.strokeStyle=C.grid; ctx.beginPath(); ctx.moveTo(L,Y(v)); ctx.lineTo(L+pw,Y(v)); ctx.stroke();
+    ctx.fillStyle=C.faint; ctx.textAlign='left'; ctx.fillText(Math.round(v).toLocaleString('en-US'), L+pw+6, Y(v)); }
+  // zones
+  const Z=S.zones||{};
+  for(const [list,fill,col,name] of [[Z.supply||[],'rgba(235,98,99,.14)',C.down,'supply'],[Z.demand||[],'rgba(10,172,35,.14)',C.up,'demand']]){
+    for(const z of list){ if(z.hi<lo||z.lo>hi) continue; const y1=Y(Math.min(z.hi,hi)), y2=Y(Math.max(z.lo,lo));
+      ctx.fillStyle=fill; ctx.fillRect(L,y1,pw,Math.max(2,y2-y1)); ctx.fillStyle=col; ctx.textAlign='left';
+      ctx.fillText(`${name} ${Math.round(z.lo).toLocaleString('en-US')}${z.touches>1?' ×'+z.touches:''}`, L+4, (y1+y2)/2); } }
+  // 15-minute window boundaries + each window's target
+  ctx.setLineDash([4,4]);
+  for(const t of tg){ ctx.strokeStyle=C.grid; ctx.beginPath(); ctx.moveTo(X(t[0]),T); ctx.lineTo(X(t[0]),T+ph); ctx.stroke();
+    ctx.strokeStyle=C.orange; ctx.beginPath(); ctx.moveTo(Math.max(L,X(t[0])),Y(t[2])); ctx.lineTo(Math.min(L+pw,X(t[1])),Y(t[2])); ctx.stroke(); }
+  ctx.setLineDash([]);
+  // candles: wick high-low, body open-close
+  for(const b of vis){ const [t,o,hh,ll,c]=b, x=X(t+tf/2), up=c>=o; ctx.strokeStyle=ctx.fillStyle=up?C.up:C.down;
+    ctx.beginPath(); ctx.moveTo(x,Y(hh)); ctx.lineTo(x,Y(ll)); ctx.stroke();
+    const y1=Y(Math.max(o,c)), y2=Y(Math.min(o,c)); ctx.fillRect(x-bw/2,y1,bw,Math.max(1,y2-y1)); }
+  // last price tag
+  const lc=bars[bars.length-1][4]; ctx.fillStyle=C.blue; ctx.fillRect(L+pw+2,Y(lc)-8,R-4,16); ctx.fillStyle='#fff'; ctx.textAlign='left';
+  ctx.fillText(lc.toLocaleString('en-US',{maximumFractionDigits:2}), L+pw+6, Y(lc));
+  // time axis
+  ctx.fillStyle=C.faint; ctx.textAlign='center'; const span=v1-v0, ts=niceTime(span/7);
+  for(let t=Math.ceil(v0/ts)*ts; t<=v1; t+=ts) ctx.fillText(new Date(t*1000).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit',hour12:false}), X(t), h-10);
+  // crosshair
+  if(CV.hover!=null && !CV.drag){ const x=CV.hover; ctx.strokeStyle=C.faint; ctx.beginPath(); ctx.moveTo(x,T); ctx.lineTo(x,T+ph); ctx.stroke(); }
+}
+function niceStep(raw){ const p=Math.pow(10,Math.floor(Math.log10(raw))), m=raw/p; return (m<1.5?1:m<3.5?2:m<7.5?5:10)*p; }
+function niceTime(raw){ for(const s of [60,300,600,900,1800,3600,7200,14400]) if(s>=raw) return s; return 21600; }
+(function(){
+  const cv=$('candleChart'); if(!cv) return;
+  const tAt=x=>{ const g=CV.geo; return g.v0+(x-g.L)/g.pw*(g.v1-g.v0); };
+  const cur=()=>CV.view || [CV.geo.v0, CV.geo.v1];
+  cv.addEventListener('wheel', e=>{ if(!CV.geo) return; e.preventDefault();
+    const [v0,v1]=cur(), t=tAt(e.offsetX), f=e.deltaY>0?1.18:1/1.18, tf=CV.tf;
+    let span=Math.min(Math.max((v1-v0)*f, 8*tf), 360*60); CV.view=[t-(t-v0)*span/(v1-v0), t+(v1-t)*span/(v1-v0)]; drawCandles(); }, {passive:false});
+  cv.addEventListener('mousedown', e=>{ if(!CV.geo) return; CV.drag={x:e.clientX, view:cur()}; cv.style.cursor='grabbing'; });
+  window.addEventListener('mouseup', ()=>{ CV.drag=null; cv.style.cursor='grab'; });
+  window.addEventListener('mousemove', e=>{ if(!CV.drag) return; const [v0,v1]=CV.drag.view, dt=(e.clientX-CV.drag.x)/CV.geo.pw*(v1-v0);
+    CV.view=[v0-dt, v1-dt]; drawCandles(); });
+  cv.addEventListener('mousemove', e=>{ if(!CV.geo||CV.drag) return; CV.hover=e.offsetX; const t=tAt(e.offsetX), tf=CV.tf;
+    const b=CV.geo.bars.find(b=>t>=b[0]&&t<b[0]+tf);
+    $('cHover').textContent = b ? `${new Date(b[0]*1000).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit',hour12:false})}  O ${b[1].toFixed(2)}  H ${b[2].toFixed(2)}  L ${b[3].toFixed(2)}  C ${b[4].toFixed(2)}` : '';
+    drawCandles(); });
+  cv.addEventListener('mouseleave', ()=>{ CV.hover=null; $('cHover').textContent=''; drawCandles(); });
+  cv.addEventListener('dblclick', ()=>{ CV.view=null; drawCandles(); });
+  $('cReset').addEventListener('click', ()=>{ CV.view=null; drawCandles(); });
+  document.querySelectorAll('.cbar .tf').forEach(bt=>bt.addEventListener('click', ()=>{
+    document.querySelectorAll('.cbar .tf').forEach(x=>x.classList.remove('on')); bt.classList.add('on');
+    CV.tf=+bt.dataset.tf; CV.view=null; drawCandles(); }));
+})();
 
 // ---------- screenshot ----------
 async function sendShot(file){

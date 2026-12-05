@@ -195,6 +195,7 @@ class StateBuilder:
         from . import stats as _stats
         self._slow = {
             "zones": self.zones(now),
+            "candles": self.candles(now),
             "scoreboard": _stats.history(self.conn),
             "recent": recent,
             "record": {
@@ -208,6 +209,32 @@ class StateBuilder:
         }
         self._slow_ts = now
         return self._slow
+
+    # ----- 1-minute candles for the zoomable chart -----
+    def candles(self, now: float, hours: float = 6) -> dict:
+        """OHLC per minute (bar START time) of the 3-exchange composite, plus each window's target.
+        Live seconds where recorded; Coinbase 1-min candles fill earlier minutes."""
+        t0 = int(now - hours * 3600) // 60 * 60
+        bars: dict[int, list] = {}
+        for ts, px in self.conn.execute("SELECT ts, mean_mid FROM composite WHERE ts >= ? AND mean_mid IS NOT NULL "
+                                        "ORDER BY ts", (t0,)):
+            m = int(ts) // 60 * 60
+            b = bars.get(m)
+            if b is None:
+                bars[m] = [px, px, px, px]
+            else:
+                b[1], b[2], b[3] = max(b[1], px), min(b[2], px), px
+        try:
+            for ts, o, h, l, c in self.conn.execute(
+                    "SELECT ts, open, high, low, close FROM spot_candles WHERE source='coinbase' AND ts >= ?", (t0,)):
+                if int(ts) not in bars and None not in (o, h, l, c):
+                    bars[int(ts)] = [o, h, l, c]
+        except Exception:  # noqa: BLE001 - no backfill table yet
+            pass
+        targets = [[r[0], r[1], r[2]] for r in self.conn.execute(
+            "SELECT open_ts, close_ts, floor_strike FROM markets WHERE close_ts >= ? AND floor_strike IS NOT NULL "
+            "ORDER BY open_ts", (t0,))]
+        return {"bars": [[m, *(round(v, 2) for v in bars[m])] for m in sorted(bars)], "targets": targets}
 
     # ----- supply / demand zones for the chart -----
     def zones(self, now: float) -> dict:
