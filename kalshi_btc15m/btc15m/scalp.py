@@ -56,6 +56,8 @@ class ScalpRule:
     trail: float = 0.07                # ...then sells if the bid falls this far from its best level
     use_zones: bool = True             # require price action not to block the side
     model_band: str | None = None      # direction="scalp_model": only that scalp-model setup (its own target)
+    grade_min: str | None = None       # direction="grade": take graded setups at least this good (A > B > C)
+    tp_gap: float | None = None        # take-profit = entry + tp_gap (set when the trade opens)
     contracts: float = 100
     fee_coef: float = 0.07
 
@@ -76,6 +78,10 @@ LIVE_SCALPS = [
     ScalpRule("scalp_model_40-60_to_75", direction="scalp_model", model_band="mid"),
     ScalpRule("scalp_model_40-50_to_65", entry_lo=0.40, entry_hi=0.50, take_profit=0.65, direction="scalp_model",
               model_band="mid65"),
+    # graded confluence calls: each grade on its own, +10c target, else out at 60 s / settle
+    ScalpRule("grade_A_+10c", entry_lo=0.05, entry_hi=0.89, take_profit=0.99, direction="grade", grade_min="A", tp_gap=0.10),
+    ScalpRule("grade_B+_+10c", entry_lo=0.05, entry_hi=0.89, take_profit=0.99, direction="grade", grade_min="B", tp_gap=0.10),
+    ScalpRule("grade_C+_+10c", entry_lo=0.05, entry_hi=0.89, take_profit=0.99, direction="grade", grade_min="C", tp_gap=0.10),
     # swings at any price: take-profit = entry + 10c / + 20c (stored with the trade)
     ScalpRule("scalp_model_swing_+10", entry_lo=0.05, entry_hi=0.89, take_profit=0.99, direction="scalp_model",
               model_band="swing10"),
@@ -102,6 +108,11 @@ def choose_side(row: dict, r: ScalpRule, rng: np.random.Generator | None = None)
     asks = {"YES": ya, "NO": None if yb is None else 1 - yb}
     if r.direction == "random":
         side = "YES" if (rng or np.random.default_rng()).random() < 0.5 else "NO"
+    elif r.direction == "grade":            # A / B / C confluence calls (btc15m/confluence.py)
+        g, d = row.get("setup_grade"), row.get("setup_dir")
+        if g not in ("A", "B", "C") or d not in ("LONG", "SHORT") or "ABC".index(g) > "ABC".index(r.grade_min or "C"):
+            return None
+        side = "YES" if d == "LONG" else "NO"
     elif r.direction == "scalp_model":      # the live scalp model's BUY (btc15m/scalp_model.py)
         side = row.get("scalp_signal")
         if side not in ("YES", "NO") or (r.model_band and row.get("scalp_band") != r.model_band):
@@ -118,7 +129,7 @@ def choose_side(row: dict, r: ScalpRule, rng: np.random.Generator | None = None)
     ask = asks[side]
     if ask is None or not (r.entry_lo <= ask <= r.entry_hi):
         return None
-    if r.use_zones and r.direction != "scalp_model":
+    if r.use_zones and r.direction not in ("scalp_model", "grade"):
         ok, _ = price_action(side, _f(row.get("spot")), _f(row.get("strike")), _f(row.get("res_level")),
                              _f(row.get("sup_level")), _f(row.get("brk_up_ago")), _f(row.get("brk_dn_ago")))
         if not ok:
@@ -335,7 +346,8 @@ class ScalpBook:
                 if qty < 1:
                     continue
                 fee = fee_per_contract(px, qty, r.fee_coef) * qty
-                tp = (_f(pred.get("scalp_tp")) or r.take_profit) if r.direction == "scalp_model" else r.take_profit
+                tp = ((_f(pred.get("scalp_tp")) or r.take_profit) if r.direction == "scalp_model" else
+                      min(px + r.tp_gap, 0.99) if r.tp_gap else r.take_profit)
                 self.conn.execute(
                     "INSERT INTO paper_scalps (strategy, ticker, side, entry_ts, entry_secs_left, entry_price, qty, "
                     "entry_fee, tp) VALUES (?,?,?,?,?,?,?,?,?)", (r.name, tk, side, time.time(), left, px, qty, fee, tp))

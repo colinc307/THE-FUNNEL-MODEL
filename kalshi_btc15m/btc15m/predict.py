@@ -188,7 +188,9 @@ class Predictor:
             # market-free view: models that never see the Kalshi price, then the baseline
             # performance-weighted blend of the market-free models (weights from btc15m daily)
             "p_model": None,
-            **{k: _f(x.get(k)) for k in ("zmom1", "clv3", "spot", "strike", "res_level", "sup_level", "res_touches",
+            **{k: _f(x.get(k)) for k in ("zmom5", "flow300", "sweep_bull", "sweep_bear", "fvg_bull", "fvg_bear",
+                                         "rej_bull", "rej_bear", "ema_trend", "rsi14", "rsi_d3",
+                                         "zmom1", "clv3", "spot", "strike", "res_level", "sup_level", "res_touches",
                                          "sup_touches", "z_res", "z_sup", "brk_up_level",
                                          "brk_dn_level", "brk_up_ago", "brk_dn_ago")},
         }
@@ -196,6 +198,14 @@ class Predictor:
         out["p_model"] = blend(out, self._weights())
         if out["p_model"] is None:
             out["p_model"] = p_base
+        try:   # A / B / C graded long/short from stacked confluences (btc15m/confluence.py)
+            import json as _json
+            from .confluence import grade as _grade
+            gr = _grade(out)
+            out.update(setup_dir=gr["direction"], setup_grade=gr["grade"], setup_score=gr["score"],
+                       setup_why=_json.dumps(gr["reasons"]))
+        except Exception:  # noqa: BLE001
+            log.exception("setup grading failed")
         from .signal import evaluate as eval_signal
         hist = self.recent_candidates.setdefault(out["ticker"], [])
         sig = eval_signal(out, self.s, champion if (self.bundle and out["champion"] == champion) else None, len(self.s.sources), hist)

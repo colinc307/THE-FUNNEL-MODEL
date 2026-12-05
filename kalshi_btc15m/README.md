@@ -95,6 +95,13 @@ Updates every second over Server-Sent Events. Panels:
   against it; a trailing stop sells after a 7c pullback from the best bid. The "Exit watch" on the
   dashboard applies the same rules to a position you already hold: HOLD or SELL, with the reason.
   `btc15m scalp` backtests fixed targets against reversal exits (and coin-flip versions of each).
+* **Graded setups (A / B / C longs and shorts)**: nine confluences from common intraday frameworks -
+  liquidity sweep (2), break of structure (2), fair value gap, zone rejection, EMA trend, RSI momentum,
+  taker flow, CVD divergence, market-free model lean - are scored for direction. A = score >= 6 with a
+  sweep or break agreeing and the model not against; B >= 4; C >= 3. LONG = buy YES, SHORT = buy NO.
+  `btc15m train` measures each grade on history (`reports/grades_report.md`: right %, +10c swing hit,
+  profit after fees) and the dashboard shows that record next to the live call. Every grade is also
+  paper-traded (`grade_A_+10c`, `grade_B+_+10c`, `grade_C+_+10c`).
 * **Daily scoreboard** (`btc15m daily`, every night): stores each model's live hit rate (UP/DOWN call
   10 / 5 / 1 min before close) and Brier vs the Kalshi price, and each paper strategy's trades, wins,
   losses, take-profit hits and P&L, by UTC day (`model_daily`, `strategy_daily` tables;

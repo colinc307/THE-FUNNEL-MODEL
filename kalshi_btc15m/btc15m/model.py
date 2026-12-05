@@ -231,6 +231,11 @@ def train_and_report(conn, reports_dir: str, models_dir: str, min_train_days=21,
             meta["scalp_model"] = {k: smeta[k] for k in ("trained_at", "setups", "windows")}
     except Exception:  # noqa: BLE001 - never lose the main models because of the scalp model
         log.exception("scalp model training failed")
+    try:   # how each A / B / C confluence grade actually did (btc15m/confluence.py)
+        from . import confluence
+        confluence.evaluate(df, reports_dir, models_dir)
+    except Exception:  # noqa: BLE001
+        log.exception("grade evaluation failed")
     oos.to_parquet(f"{reports_dir}/oos_predictions.parquet") if _has_parquet() else \
         oos.to_csv(f"{reports_dir}/oos_predictions.csv.gz", index=False)
     write_report(f"{reports_dir}/phase2_report.md", df, scores, buckets, mcal, meta)

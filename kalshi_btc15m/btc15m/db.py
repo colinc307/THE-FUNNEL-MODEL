@@ -178,6 +178,22 @@ MIGRATIONS = [
     # reversal-exit inputs: 1-min momentum (z) and candle buying pressure
     ("predictions", "zmom1", "REAL"),
     ("predictions", "clv3", "REAL"),
+    # confluence grading (btc15m/confluence.py)
+    ("predictions", "zmom5", "REAL"),
+    ("predictions", "flow300", "REAL"),
+    ("predictions", "sweep_bull", "REAL"),
+    ("predictions", "sweep_bear", "REAL"),
+    ("predictions", "fvg_bull", "REAL"),
+    ("predictions", "fvg_bear", "REAL"),
+    ("predictions", "rej_bull", "REAL"),
+    ("predictions", "rej_bear", "REAL"),
+    ("predictions", "ema_trend", "REAL"),
+    ("predictions", "rsi14", "REAL"),
+    ("predictions", "rsi_d3", "REAL"),
+    ("predictions", "setup_dir", "TEXT"),
+    ("predictions", "setup_grade", "TEXT"),
+    ("predictions", "setup_score", "REAL"),
+    ("predictions", "setup_why", "TEXT"),
 ]
 
 

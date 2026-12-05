@@ -173,6 +173,18 @@ footer{color:var(--faint);font-size:12px;text-align:center;padding:0 20px 30px}
       shown value beyond the Kalshi price (checked live in <code>btc15m review</code>).</div>
   </section>
 
+  <!-- GRADED SETUP -->
+  <section class="card c4" aria-labelledby="h-setup">
+    <h2 id="h-setup">Graded setup <small>A strongest · B · C weaker but likely</small></h2>
+    <div class="signal" id="gsBox">
+      <div class="big" id="gsAction">NO SETUP</div>
+      <div class="sub" id="gsSub">-</div>
+    </div>
+    <div class="note" id="gsHist" style="margin-top:6px"></div>
+    <ul class="checks" id="gsList"></ul>
+    <div class="note">Confluences: liquidity sweep, break of structure, fair value gap, zone rejection, EMA trend, RSI, taker flow, CVD divergence, market-free model. A needs score ≥ 6 with a sweep or break agreeing; B ≥ 4; C ≥ 3. LONG = buy YES, SHORT = buy NO. Hit rates are measured on your history (reports/grades_report.md). Paper only.</div>
+  </section>
+
   <!-- SCALP SETUP -->
   <section class="card c4" aria-labelledby="h-scalp">
     <h2 id="h-scalp">Scalp setup <small>bands (25-40→55, 40-60→75, 40-50→65) or a +10c / +20c swing at any price</small></h2>
@@ -417,6 +429,17 @@ function render(){
   $('sigReason').textContent = reason;
   $('checks').innerHTML = (sig && sig.checks || []).map(c=>(c.gate ? `<li><span class="ic ${c.ok?'up':'down'}">${c.ok?'✓':'✗'}</span><span>${esc(c.name)}</span><span class="d">${esc(c.detail)}</span></li>`
           : `<li class="muted" title="shown for information; does not block a BUY"><span class="ic">i</span><span>${esc(c.name)}</span><span class="d">${esc(c.detail)}</span></li>`)).join('');
+
+  // graded setup
+  const GS=S.setup||{}, gdir=GS.direction, gg=GS.grade;
+  $('gsAction').textContent = gg ? `${gg} · ${gdir==='LONG'?'▲ LONG (buy YES)':'▼ SHORT (buy NO)'}` : 'NO SETUP';
+  $('gsAction').className = 'big '+(gdir==='LONG'?'up':gdir==='SHORT'?'down':'wait');
+  $('gsBox').className = 'signal '+(gdir==='LONG'?'buyyes':gdir==='SHORT'?'buyno':'');
+  $('gsSub').textContent = GS.score==null ? 'waiting for fresh data' : `confluence score ${GS.score>0?'+':''}${GS.score} (max ±11)` + (gg?'':' · needs ±3 for a C');
+  const hk = gg ? `${gg}_${gdir}` : null, hs = hk && (GS.history||{})[hk];
+  $('gsHist').innerHTML = hs ? `History for <b>${gg} ${gdir==='LONG'?'longs':'shorts'}</b> (${hs.n} setups): right ${pct(hs.right,0)} at settlement · +10¢ swing hit ${pct(hs.swing_hit,0)} · avg price paid ${(hs.ask*100).toFixed(0)}¢ · held ${hs.hold_c>=0?'+':''}${hs.hold_c.toFixed(1)}¢ · swing exit ${hs.swing_c>=0?'+':''}${hs.swing_c.toFixed(1)}¢ per contract`
+    : gg ? 'No history for this grade yet: run `btc15m train`.' : '';
+  $('gsList').innerHTML = (GS.reasons||[]).map(r=>`<li><span class="ic ${r.dir>0?'up':r.dir<0?'down':'muted'}">${r.dir>0?'▲':r.dir<0?'▼':'–'}</span><span>${esc(r.name)} <span class="muted">(${r.weight})</span></span><span class="d">${esc(r.text)}</span></li>`).join('');
 
   // scalp setup
   const SC=S.scalp||{}, sb=SC.best;

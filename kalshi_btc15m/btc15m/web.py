@@ -347,6 +347,17 @@ class StateBuilder:
                     "WHERE ticker=? AND exit_ts IS NULL", (pred["ticker"],))]
         except Exception:  # noqa: BLE001
             log.exception("scalp card failed")
+        setup = {"grade": None, "direction": None, "score": None, "reasons": [], "history": {}}
+        try:
+            import json as _json
+            from pathlib import Path
+            gp = Path(self.models_dir) / "grades.json"
+            setup["history"] = _json.loads(gp.read_text(encoding="utf-8")) if gp.exists() else {}
+            if fresh and pred.get("setup_why"):
+                setup.update(grade=pred.get("setup_grade"), direction=pred.get("setup_dir"),
+                             score=pred.get("setup_score"), reasons=_json.loads(pred["setup_why"]))
+        except Exception:  # noqa: BLE001
+            log.exception("setup card failed")
         tail = [{"ts": r["ts"], "price": r["mean_mid"]} for r in self.conn.execute(
             "SELECT ts, mean_mid FROM composite WHERE ts > ? ORDER BY ts", (now - 8,)).fetchall()]
         flow_tail = [{"ts": r["t"], "buy": r["b"] or 0.0, "sell": r["s"] or 0.0} for r in self.conn.execute(
@@ -355,7 +366,7 @@ class StateBuilder:
         return {
             "now": now, "paper_only": True, "market": market, "spot": spot, "feeds": self.feeds(now),
             "pressure": self.pressure(now, spot["price"] if spot else None), "tape": self.tape(now), "prediction": pred, "models": models, "lean": lean,
-            "signal": signal, "scalp": scalp, "tail": tail, "flow_tail": flow_tail,
+            "signal": signal, "scalp": scalp, "setup": setup, "tail": tail, "flow_tail": flow_tail,
             "rules": {k: v for k, v in self.s.__dict__.items() if k.startswith("signal_")},
             **slow,
         }

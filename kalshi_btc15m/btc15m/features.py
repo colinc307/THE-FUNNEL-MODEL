@@ -17,7 +17,7 @@ import sqlite3
 import numpy as np
 import pandas as pd
 
-from . import zones
+from . import confluence, zones
 
 LN2 = math.log(2)
 VOL_FLOOR = 2e-6  # per-second log-vol floor (~0.03%/min) to avoid divide-by-zero in dead tape
@@ -218,6 +218,7 @@ def backfill_rows(conn: sqlite3.Connection) -> pd.DataFrame:
     rows = rows.dropna(subset=["spot"])
     rows = _attach_minute_feats(rows, mf)
     rows = zones.attach(rows, spot)
+    rows = confluence.attach(rows, spot)
     rows["y"] = (rows["result"] == "yes").astype(int)
     rows["obs_avg"] = np.nan  # 1-min data never lands inside the final averaging minute
     rows["source"] = "backfill"
@@ -244,7 +245,9 @@ def live_rows(conn: sqlite3.Connection, since: float | None = None, settled_only
     mf = minute_features(live_spot_minutes(conn, since=t0))
     rows = _attach_minute_feats(rows, mf)
     rows = add_live_extras(conn, rows, t0)
-    rows = zones.attach(rows, live_spot_minutes(conn, since=rows["ts"].min() - 4 * 3600))
+    spot4 = live_spot_minutes(conn, since=rows["ts"].min() - 4 * 3600)
+    rows = zones.attach(rows, spot4)
+    rows = confluence.attach(rows, spot4)
     rows["y"] = np.where(rows["result"].isna(), np.nan, (rows["result"] == "yes").astype(float))
     rows["source"] = "live"
     return finish_features(rows)

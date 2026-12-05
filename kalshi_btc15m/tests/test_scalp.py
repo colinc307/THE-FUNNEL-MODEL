@@ -96,3 +96,19 @@ def test_simulate_reversal_exit_takes_profit_before_the_drop():
     assert t.reason[0] == "reversal" and t.exit[0] == pytest.approx(0.61)        # sold into the turn
     fixed = simulate(w, ScalpRule("fx", take_profit=0.90, use_zones=False, min_secs_left=0, exit_secs=0))
     assert fixed.reason[0] == "settle" and fixed.pnl_per_contract[0] < t.pnl_per_contract[0]
+
+
+def test_grade_rules_follow_setup_calls(tmp_path):
+    conn = db.connect(str(tmp_path / "g.sqlite"))
+    book = ScalpBook(conn, rules=[ScalpRule("gA", entry_lo=0.05, entry_hi=0.89, take_profit=0.99, direction="grade",
+                                            grade_min="A", tp_gap=0.10),
+                                  ScalpRule("gC", entry_lo=0.05, entry_hi=0.89, take_profit=0.99, direction="grade",
+                                            grade_min="C", tp_gap=0.10)])
+    snap = {"no_bid_size": 500.0, "yes_bid_size": 500.0}
+    base = {"ticker": "T", "ood": None, "secs_left": 600, "yes_ask": 0.70, "no_ask": 0.32}
+    book.on_prediction({**base, "setup_grade": "B", "setup_dir": "SHORT"}, snap)     # B short: only gC buys NO
+    rows = {r["strategy"]: dict(r) for r in conn.execute("SELECT * FROM paper_scalps")}
+    assert set(rows) == {"gC"} and rows["gC"]["side"] == "NO" and rows["gC"]["tp"] == pytest.approx(0.42)
+    book.on_prediction({**base, "secs_left": 500, "yes_ask": 0.57, "no_ask": 0.45, "setup_grade": None}, snap)
+    r = conn.execute("SELECT * FROM paper_scalps WHERE strategy='gC'").fetchone()   # NO bid 0.43 >= 0.42
+    assert r["exit_reason"] == "take_profit" and r["exit_price"] == pytest.approx(0.43)
