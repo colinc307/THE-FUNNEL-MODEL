@@ -72,3 +72,21 @@ def test_model_mode():
     assert evaluate(one, m, "market", 3, ["YES", "YES"])["action"] == "WAITING"
     # still needs edge vs the price you pay
     assert evaluate({**MODEL_GOOD, "yes_ask": 0.79}, m, "market", 3, ["YES", "YES"])["action"] == "WAITING"
+
+
+def test_setup_marks_on_chart(tmp_path):
+    from btc15m import db, web
+    s = Settings(db_path=str(tmp_path / "m.sqlite"))
+    conn = db.connect(s.db_path)
+    conn.execute("INSERT INTO markets (ticker, open_ts, close_ts, result) VALUES ('T1', 0, 900, 'yes')")
+    rows = [(100, "LONG", "C"), (105, "LONG", "C"), (110, "LONG", "A"), (115, "LONG", "B"),
+            (120, "SHORT", "B"), (500, "LONG", "C")]
+    for ts, d, g in rows:
+        conn.execute("INSERT INTO predictions (ts, ticker, spot, setup_dir, setup_grade, setup_score) "
+                     "VALUES (?, 'T1', 100.0, ?, ?, 4)", (ts, d, g))
+    conn.commit()
+    marks = web.StateBuilder(s, str(tmp_path / "models")).setup_marks(0)
+    got = [(m["ts"], m["dir"], m["grade"], m["won"]) for m in marks]
+    # first C, upgrade to A, first SHORT, and a LONG re-fire after a long silence
+    assert got == [(100, "LONG", "C", True), (110, "LONG", "A", True), (120, "SHORT", "B", False),
+                   (500, "LONG", "C", True)]

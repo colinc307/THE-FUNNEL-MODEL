@@ -234,7 +234,35 @@ class StateBuilder:
         targets = [[r[0], r[1], r[2]] for r in self.conn.execute(
             "SELECT open_ts, close_ts, floor_strike FROM markets WHERE close_ts >= ? AND floor_strike IS NOT NULL "
             "ORDER BY open_ts", (t0,))]
-        return {"bars": [[m, *(round(v, 2) for v in bars[m])] for m in sorted(bars)], "targets": targets}
+        return {"bars": [[m, *(round(v, 2) for v in bars[m])] for m in sorted(bars)], "targets": targets,
+                "setups": self.setup_marks(t0)}
+
+    def setup_marks(self, since: float) -> list[dict]:
+        """Each time a graded LONG/SHORT appears (or upgrades) in a window: when, where, grade, and
+        whether that window then settled the setup's way (None while still open)."""
+        try:
+            rows = self.conn.execute(
+                "SELECT p.ts, p.ticker, p.spot, p.setup_dir, p.setup_grade, p.setup_score, m.result "
+                "FROM predictions p LEFT JOIN markets m ON m.ticker = p.ticker "
+                "WHERE p.ts >= ? AND p.setup_grade IS NOT NULL AND p.setup_dir IS NOT NULL ORDER BY p.ts",
+                (since,)).fetchall()
+        except Exception:  # noqa: BLE001 - old DB without the setup columns
+            return []
+        rank = {"A": 3, "B": 2, "C": 1}
+        best: dict[tuple, int] = {}   # (ticker, dir) -> best grade already marked
+        last_ts: dict[tuple, float] = {}
+        out = []
+        for r in rows:
+            key, g = (r["ticker"], r["setup_dir"]), rank.get(r["setup_grade"], 0)
+            # mark the first appearance, an upgrade, or a re-fire after 3+ minutes of silence
+            if g > best.get(key, 0) or r["ts"] - last_ts.get(key, 0) > 180:
+                res = r["result"]
+                won = None if res not in ("yes", "no") else (res == "yes") == (r["setup_dir"] == "LONG")
+                out.append({"ts": r["ts"], "price": r["spot"], "dir": r["setup_dir"], "grade": r["setup_grade"],
+                            "score": r["setup_score"], "won": won})
+                best[key] = max(best.get(key, 0), g)
+            last_ts[key] = r["ts"]
+        return out[-400:]
 
     # ----- supply / demand zones for the chart -----
     def zones(self, now: float) -> dict:

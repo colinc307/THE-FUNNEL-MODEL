@@ -224,6 +224,8 @@ footer{color:var(--faint);font-size:12px;text-align:center;padding:0 20px 30px}
     <div class="cbar">
       <button class="tf on" data-tf="60">1m</button><button class="tf" data-tf="300">5m</button><button class="tf" data-tf="900">15m</button>
       <button id="cReset">Reset / follow live</button>
+      <span class="muted" style="margin-left:6px">Setups:</span>
+      <button class="sg on" data-g="1">All</button><button class="sg" data-g="2">B+</button><button class="sg" data-g="3">A</button><button class="sg" data-g="9">Off</button>
       <span id="cHover" class="muted"></span>
     </div>
     <canvas id="candleChart" height="440" aria-label="1-minute candles with supply and demand zones" style="width:100%;display:block;cursor:grab;touch-action:none"></canvas>
@@ -233,6 +235,9 @@ footer{color:var(--faint);font-size:12px;text-align:center;padding:0 20px 30px}
       <span><i class="sq" style="background:rgba(235,98,99,.35)"></i>Supply zone (×touches)</span>
       <span><i class="sq" style="background:rgba(10,172,35,.35)"></i>Demand zone</span>
       <span><i class="sq" style="background:var(--orange)"></i>Each window's target</span>
+      <span style="color:var(--up)">▲A/B/C</span><span>graded long</span>
+      <span style="color:var(--down)">▼A/B/C</span><span>graded short</span>
+      <span>✓ / ✗ window settled the setup's way / against it · ring = live now</span>
     </div>
   </section>
 
@@ -705,7 +710,8 @@ hover('probChart','probTip', t=>{
 window.addEventListener('resize', ()=>{ if(S){ drawPrice(); drawProb(); drawFlow(); drawCandles(); } });
 
 // ---------- zoomable candles ----------
-const CV={tf:60, view:null, drag:null, hover:null, geo:null};
+const CV={tf:60, view:null, drag:null, hover:null, geo:null, gmin:1, marks:[]};
+const GRANK={A:3,B:2,C:1};
 function candleBars(){
   const src=((S&&S.candles)||{}).bars||[], tf=CV.tf, out=new Map();
   const add=(t,o,h,l,c)=>{ const k=Math.floor(t/tf)*tf, b=out.get(k);
@@ -749,6 +755,31 @@ function drawCandles(){
   for(const b of vis){ const [t,o,hh,ll,c]=b, x=X(t+tf/2), up=c>=o; ctx.strokeStyle=ctx.fillStyle=up?C.up:C.down;
     ctx.beginPath(); ctx.moveTo(x,Y(hh)); ctx.lineTo(x,Y(ll)); ctx.stroke();
     const y1=Y(Math.max(o,c)), y2=Y(Math.min(o,c)); ctx.fillRect(x-bw/2,y1,bw,Math.max(1,y2-y1)); }
+  // graded setups: ▲ under the candle low for longs, ▼ over the high for shorts
+  CV.marks=[];
+  const marks=[...(((S.candles||{}).setups)||[])];
+  const live=S.setup||{};
+  if(live.grade && live.direction && S.prediction) marks.push({ts:S.prediction.ts, dir:live.direction, grade:live.grade, score:live.score, won:null, live:true});
+  const barAt=t=>{ const k=Math.floor(t/tf)*tf; return vis.find(b=>b[0]===k); };
+  const byBar=new Map();
+  for(const m of marks){ if((GRANK[m.grade]||0)<CV.gmin || m.ts<v0-tf || m.ts>v1) continue; const b=barAt(m.ts); if(!b) continue;
+    const k=b[0]+'|'+m.dir, prev=byBar.get(k);   // one marker per bar & side: keep the best grade (live wins ties)
+    if(!prev || (GRANK[m.grade]>GRANK[prev.m.grade]) || (m.live && GRANK[m.grade]>=GRANK[prev.m.grade])) byBar.set(k,{m,b}); }
+  ctx.textAlign='center'; ctx.textBaseline='middle';
+  for(const {m,b} of byBar.values()){
+    const long=m.dir==='LONG', x=X(b[0]+tf/2), col=long?C.up:C.down, sz=m.grade==='A'?8:m.grade==='B'?6.5:5;
+    const yb=long?Math.min(T+ph-4, Y(b[3])+sz+8):Math.max(T+4, Y(b[2])-sz-8);
+    ctx.globalAlpha=m.grade==='C'?0.6:1; ctx.fillStyle=col; ctx.beginPath();
+    if(long){ ctx.moveTo(x,yb-sz); ctx.lineTo(x-sz,yb+sz); ctx.lineTo(x+sz,yb+sz); }
+    else    { ctx.moveTo(x,yb+sz); ctx.lineTo(x-sz,yb-sz); ctx.lineTo(x+sz,yb-sz); }
+    ctx.closePath(); ctx.fill(); ctx.globalAlpha=1;
+    if(m.live){ ctx.strokeStyle=C.blue; ctx.lineWidth=2; ctx.beginPath(); ctx.arc(x,yb,sz+5,0,Math.PI*2); ctx.stroke(); ctx.lineWidth=1; }
+    const ly=long?yb+sz+9:yb-sz-9;
+    ctx.font='bold 11px ui-monospace,monospace'; ctx.fillStyle=col;
+    ctx.fillText(m.grade+(m.won===true?'✓':m.won===false?'✗':''), x, ly);
+    CV.marks.push({x,y:yb,m});
+  }
+  ctx.font='11px ui-monospace,monospace';
   // last price tag
   const lc=bars[bars.length-1][4]; ctx.fillStyle=C.blue; ctx.fillRect(L+pw+2,Y(lc)-8,R-4,16); ctx.fillStyle='#fff'; ctx.textAlign='left';
   ctx.fillText(lc.toLocaleString('en-US',{maximumFractionDigits:2}), L+pw+6, Y(lc));
@@ -773,11 +804,16 @@ function niceTime(raw){ for(const s of [60,300,600,900,1800,3600,7200,14400]) if
     CV.view=[v0-dt, v1-dt]; drawCandles(); });
   cv.addEventListener('mousemove', e=>{ if(!CV.geo||CV.drag) return; CV.hover=e.offsetX; const t=tAt(e.offsetX), tf=CV.tf;
     const b=CV.geo.bars.find(b=>t>=b[0]&&t<b[0]+tf);
-    $('cHover').textContent = b ? `${new Date(b[0]*1000).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit',hour12:false})}  O ${b[1].toFixed(2)}  H ${b[2].toFixed(2)}  L ${b[3].toFixed(2)}  C ${b[4].toFixed(2)}` : '';
+    const mk=CV.marks.filter(q=>Math.abs(q.x-e.offsetX)<10 && Math.abs(q.y-e.offsetY)<22)[0];
+    const mt=mk ? `   ·  ${mk.m.live?'LIVE ':''}Grade ${mk.m.grade} ${mk.m.dir} (score ${mk.m.score>0?'+':''}${mk.m.score??''})${mk.m.won===true?' — window settled its way':mk.m.won===false?' — window settled against it':''}` : '';
+    $('cHover').textContent = b ? `${new Date(b[0]*1000).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit',hour12:false})}  O ${b[1].toFixed(2)}  H ${b[2].toFixed(2)}  L ${b[3].toFixed(2)}  C ${b[4].toFixed(2)}${mt}` : '';
     drawCandles(); });
   cv.addEventListener('mouseleave', ()=>{ CV.hover=null; $('cHover').textContent=''; drawCandles(); });
   cv.addEventListener('dblclick', ()=>{ CV.view=null; drawCandles(); });
   $('cReset').addEventListener('click', ()=>{ CV.view=null; drawCandles(); });
+  document.querySelectorAll('.cbar .sg').forEach(bt=>bt.addEventListener('click', ()=>{
+    document.querySelectorAll('.cbar .sg').forEach(x=>x.classList.remove('on')); bt.classList.add('on');
+    CV.gmin=+bt.dataset.g; drawCandles(); }));
   document.querySelectorAll('.cbar .tf').forEach(bt=>bt.addEventListener('click', ()=>{
     document.querySelectorAll('.cbar .tf').forEach(x=>x.classList.remove('on')); bt.classList.add('on');
     CV.tf=+bt.dataset.tf; CV.view=null; drawCandles(); }));

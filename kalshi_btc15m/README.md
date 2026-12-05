@@ -273,3 +273,7 @@ dashboard.py requirements.txt .streamlit/    # Streamlit dashboard (streamlit ru
 docs/RESEARCH.md                             # what might give an edge, and the evidence
 tests/
 ```
+
+
+### Graded setups on the candle chart
+The Candles & zones chart marks every graded setup where it fired: green ▲ under the candle for a LONG, red ▼ over it for a SHORT, labelled A/B/C (bigger = stronger). A ✓ / ✗ shows whether that 15-minute window then settled the setup's way; a blue ring marks the live setup right now. A mark is placed when a grade first appears in a window, upgrades, or fires again after 3+ minutes. Use the Setups buttons (All / B+ / A / Off) to filter, and hover a marker for details. The Graded setup card is unchanged.
