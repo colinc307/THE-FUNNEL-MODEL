@@ -64,8 +64,6 @@ class ScalpRule:
 
 LIVE_SCALPS = [
     ScalpRule("scalp_25-40_to_55", entry_lo=0.25, entry_hi=0.40, take_profit=0.55),
-    # the usual trade: buy ~40, sell 60-70
-    ScalpRule("scalp_40-50_to_65", entry_lo=0.40, entry_hi=0.50, take_profit=0.65),
     # let winners run, sell on a reversal (flow + momentum against, zone break) or a 7c pullback
     ScalpRule("scalp_40-60_reversal", take_profit=0.90, reversal=True, trail_arm=0.10),
     ScalpRule("scalp_25-40_reversal", entry_lo=0.25, entry_hi=0.40, take_profit=0.80, reversal=True, trail_arm=0.10),
