@@ -169,6 +169,17 @@ footer{color:var(--faint);font-size:12px;text-align:center;padding:0 20px 30px}
       shown value beyond the Kalshi price (checked live in <code>btc15m review</code>).</div>
   </section>
 
+  <!-- SCALP SETUP -->
+  <section class="card c4" aria-labelledby="h-scalp">
+    <h2 id="h-scalp">Scalp setup <small>buy 25-40c → sell 55c, or 40-60c → sell 75c</small></h2>
+    <div class="signal" id="scBox">
+      <div class="big" id="scAction">WAITING</div>
+      <div class="sub" id="scReason">-</div>
+    </div>
+    <ul class="checks" id="scChecks"></ul>
+    <div class="note">Learned from every past setup in these bands: chance the bid reaches the take-profit and profit per contract after both fees. Order flow must not push against it. Paper only.</div>
+  </section>
+
   <!-- LIVE CHART -->
   <section class="card c8" aria-labelledby="h-chart">
     <h2 id="h-chart">Live chart · this window <small id="chartSub">BTC vs target, settlement minute shaded</small></h2>
@@ -369,6 +380,17 @@ function render(){
   $('sigReason').textContent = reason;
   $('checks').innerHTML = (sig && sig.checks || []).map(c=>(c.gate ? `<li><span class="ic ${c.ok?'up':'down'}">${c.ok?'✓':'✗'}</span><span>${esc(c.name)}</span><span class="d">${esc(c.detail)}</span></li>`
           : `<li class="muted" title="shown for information; does not block a BUY"><span class="ic">i</span><span>${esc(c.name)}</span><span class="d">${esc(c.detail)}</span></li>`)).join('');
+
+  // scalp setup
+  const SC=S.scalp||{}, sb=SC.best;
+  const sa = SC.signal==='YES' ? '▲ SCALP YES' : SC.signal==='NO' ? '▼ SCALP NO' : '⏸ WAITING';
+  $('scAction').textContent = sa;
+  $('scBox').className = 'signal '+(SC.signal==='YES'?'buyyes':SC.signal==='NO'?'buyno':'');
+  $('scAction').className = 'big '+(SC.signal==='YES'?'up':SC.signal==='NO'?'down':'wait');
+  $('scReason').textContent = !SC.trained ? 'Scalp model not trained yet: run `btc15m train`'
+    : sb ? `${sb.scalp_side==='YES'?'UP':'DOWN'} · buy ≤ ${(sb.scalp_entry*100).toFixed(0)}¢ → sell at ${(sb.scalp_tp*100).toFixed(0)}¢ · ${pct(sb.scalp_p_hit,0)} chance · expected ${cents(sb.scalp_exp)}`
+    : 'no side priced inside a scalp band right now';
+  $('scChecks').innerHTML = (SC.checks||[]).map(c=>`<li><span class="ic ${c.ok?'up':'down'}">${c.ok?'✓':'✗'}</span><span>${esc(c.name)}</span><span class="d">${esc(c.detail)}</span></li>`).join('');
 
   // pressure
   const pr = S.pressure||{}, P60 = pr['60s']||{}, b60 = P60.buyers;

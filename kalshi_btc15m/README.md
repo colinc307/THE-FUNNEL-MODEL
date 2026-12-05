@@ -81,6 +81,13 @@ Updates every second over Server-Sent Events. Panels:
   Backtest every band/take-profit/stop combination with `btc15m scalp` (also run by `btc15m train`;
   writes `reports/scalp_report.md`). In a fair market a scalp is worth about zero before costs, so a
   rule only has an edge if it beats its RANDOM row and its whole confidence interval is above zero.
+* **Scalp model** (the "Scalp setup" card): learns from every past moment a side was priced in a band
+  (25-40c -> sell 55c, 40-60c -> sell 75c) whether the bid actually reached the take-profit, and the
+  profit per contract after both fees. Inputs are written from the side being bought: baseline,
+  Kalshi price, momentum, volatility, zones, and order flow (candle buying pressure for all history;
+  live taker buy/sell share and book imbalance as live data accumulates). It says SCALP only when
+  expected profit >= +2c, P(hit) >= 55% and order flow is not pushing the other way. Trained by
+  `btc15m train` and every day by `btc15m daily`; walk-forward results are in `reports/scalp_report.md`.
 * **Pressure meter**: taker buy vs sell share over 30 s / 60 s / 5 min, and the Kalshi book.
 * **Live chart**: BTC vs target with the settlement minute shaded and 5 s order-flow bars;
   a second chart shows P(UP) from the Kalshi price and the experimental model through the window.

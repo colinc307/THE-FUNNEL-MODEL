@@ -167,6 +167,14 @@ MIGRATIONS = [
     ("predictions", "brk_dn_level", "REAL"),
     ("predictions", "brk_up_ago", "REAL"),
     ("predictions", "brk_dn_ago", "REAL"),
+    # scalp model (btc15m/scalp_model.py): best band setup right now and its BUY signal
+    ("predictions", "scalp_side", "TEXT"),
+    ("predictions", "scalp_band", "TEXT"),
+    ("predictions", "scalp_entry", "REAL"),
+    ("predictions", "scalp_tp", "REAL"),
+    ("predictions", "scalp_p_hit", "REAL"),
+    ("predictions", "scalp_exp", "REAL"),
+    ("predictions", "scalp_signal", "TEXT"),
 ]
 
 

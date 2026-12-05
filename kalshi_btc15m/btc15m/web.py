@@ -282,6 +282,20 @@ class StateBuilder:
         if market and market["snapshot_age"] > 20:
             signal.update(action="WAITING", signal="WAIT",
                           reason=f"Data: last Kalshi quote is {market['snapshot_age']:.0f}s old")
+        scalp = {"trained": False, "best": None, "signal": None, "checks": []}
+        try:
+            from pathlib import Path
+            from .scalp_model import scalp_signal
+            scalp["trained"] = (Path(self.models_dir) / "scalp_models.pkl").exists()
+            fresh = (pred and market and pred["ticker"] == market["ticker"] and pred.get("age", 99) <= 15
+                     and market["snapshot_age"] <= 20)
+            best = ({k: pred[k] for k in ("scalp_side", "scalp_band", "scalp_entry", "scalp_tp",
+                                          "scalp_p_hit", "scalp_exp")}
+                    if fresh and pred.get("scalp_side") else None)
+            side, checks = scalp_signal(best, pred.get("buyers_1m") if pred else None)
+            scalp.update(best=best, signal=side, checks=[{"name": n, "ok": ok, "detail": d} for n, ok, d in checks])
+        except Exception:  # noqa: BLE001
+            log.exception("scalp card failed")
         tail = [{"ts": r["ts"], "price": r["mean_mid"]} for r in self.conn.execute(
             "SELECT ts, mean_mid FROM composite WHERE ts > ? ORDER BY ts", (now - 8,)).fetchall()]
         flow_tail = [{"ts": r["t"], "buy": r["b"] or 0.0, "sell": r["s"] or 0.0} for r in self.conn.execute(
@@ -290,7 +304,7 @@ class StateBuilder:
         return {
             "now": now, "paper_only": True, "market": market, "spot": spot, "feeds": self.feeds(now),
             "pressure": self.pressure(now, spot["price"] if spot else None), "tape": self.tape(now), "prediction": pred, "models": models, "lean": lean,
-            "signal": signal, "tail": tail, "flow_tail": flow_tail,
+            "signal": signal, "scalp": scalp, "tail": tail, "flow_tail": flow_tail,
             "rules": {k: v for k, v in self.s.__dict__.items() if k.startswith("signal_")},
             **slow,
         }

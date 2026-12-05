@@ -59,6 +59,9 @@ LIVE_SCALPS = [
     ScalpRule("scalp_40-60_to_85", take_profit=0.85),
     ScalpRule("scalp_25-40_to_55", entry_lo=0.25, entry_hi=0.40, take_profit=0.55),
     ScalpRule("scalp_random_control", direction="random", use_zones=False),   # no-skill benchmark
+    # the scalp model's own BUY signals (P(hit) + expected profit + order flow)
+    ScalpRule("scalp_model_25-40_to_55", entry_lo=0.25, entry_hi=0.40, take_profit=0.55, direction="scalp_model"),
+    ScalpRule("scalp_model_40-60_to_75", direction="scalp_model"),
 ]
 
 
@@ -80,6 +83,10 @@ def choose_side(row: dict, r: ScalpRule, rng: np.random.Generator | None = None)
     asks = {"YES": ya, "NO": None if yb is None else 1 - yb}
     if r.direction == "random":
         side = "YES" if (rng or np.random.default_rng()).random() < 0.5 else "NO"
+    elif r.direction == "scalp_model":      # the live scalp model's BUY (btc15m/scalp_model.py)
+        side = row.get("scalp_signal")
+        if side not in ("YES", "NO"):
+            return None
     else:
         p = _f(row.get("p_model"))
         if p is None:
@@ -92,7 +99,7 @@ def choose_side(row: dict, r: ScalpRule, rng: np.random.Generator | None = None)
     ask = asks[side]
     if ask is None or not (r.entry_lo <= ask <= r.entry_hi):
         return None
-    if r.use_zones:
+    if r.use_zones and r.direction != "scalp_model":
         ok, _ = price_action(side, _f(row.get("spot")), _f(row.get("strike")), _f(row.get("res_level")),
                              _f(row.get("sup_level")), _f(row.get("brk_up_ago")), _f(row.get("brk_dn_ago")))
         if not ok:
@@ -213,7 +220,9 @@ def report(oos: pd.DataFrame, path: str, rules: list[ScalpRule] | None = None) -
     lines += ["", "A rule has an edge only if its whole interval is above zero AND above its RANDOM row. "
               "1-minute closes miss some intraminute touches of the take-profit, so the hit rate is a "
               "slight underestimate; exits also assume the bid had size."]
-    Path(path).write_text("\n".join(lines) + "\n", encoding="utf-8")
+    old = Path(path).read_text(encoding="utf-8") if Path(path).exists() else ""
+    keep = ("\n## Scalp model" + old.split("## Scalp model", 1)[1]) if "## Scalp model" in old else ""
+    Path(path).write_text("\n".join(lines) + "\n" + keep, encoding="utf-8")
     return tab
 
 

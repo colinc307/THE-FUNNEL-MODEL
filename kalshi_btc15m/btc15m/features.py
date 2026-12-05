@@ -47,6 +47,13 @@ def minute_features(spot: pd.DataFrame) -> pd.DataFrame:
     out["sig_pk15"] = np.sqrt(pk.rolling(15, min_periods=3).mean() / 60)
     for c in ("sig1", "sig5", "sig15", "sig60", "sig_pk15"):
         out[c] = out[c].clip(lower=VOL_FLOOR)
+    # buying-pressure proxy available in all history: where each bar closes inside its range
+    # (+1 = closed at the high, -1 = at the low), averaged over the last 3 / 5 minutes
+    rng = s["high"] - s["low"]
+    clv = ((s["close"] - s["low"]) - (s["high"] - s["close"])) / rng.where(rng > 0)
+    clv = clv.fillna(0.0).where(s["high"].notna())
+    out["clv3"] = clv.rolling(3, min_periods=2).mean()
+    out["clv5"] = clv.rolling(5, min_periods=3).mean()
     return out
 
 

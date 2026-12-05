@@ -223,6 +223,13 @@ def train_and_report(conn, reports_dir: str, models_dir: str, min_train_days=21,
     }
     with open(f"{models_dir}/models.pkl", "wb") as f:
         pickle.dump({"models": fitted, "meta": meta}, f)
+    try:   # scalp model: learns which band setups reach the take-profit (btc15m/scalp_model.py)
+        from . import scalp_model
+        smeta = scalp_model.train(df, models_dir, reports_dir)
+        if smeta:
+            meta["scalp_model"] = {k: smeta[k] for k in ("trained_at", "setups", "windows")}
+    except Exception:  # noqa: BLE001 - never lose the main models because of the scalp model
+        log.exception("scalp model training failed")
     oos.to_parquet(f"{reports_dir}/oos_predictions.parquet") if _has_parquet() else \
         oos.to_csv(f"{reports_dir}/oos_predictions.csv.gz", index=False)
     write_report(f"{reports_dir}/phase2_report.md", df, scores, buckets, mcal, meta)

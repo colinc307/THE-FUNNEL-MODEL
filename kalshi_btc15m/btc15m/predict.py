@@ -103,6 +103,8 @@ class Predictor:
         self.paper = PaperBook(self.conn, fee_coef=s.taker_fee_coef)
         from .scalp import ScalpBook
         self.scalps = ScalpBook(self.conn, fee_coef=s.taker_fee_coef)
+        from .scalp_model import LiveScalpModel
+        self.scalp_model = LiveScalpModel(models_dir)
         self.recent_candidates: dict[str, list] = {}
 
     def _maybe_reload(self) -> None:
@@ -184,6 +186,14 @@ class Predictor:
             if k != out["ticker"]:
                 del self.recent_candidates[k]
         out["signal"], out["signal_reason"] = sig["signal"], sig["reason"]
+        try:   # scalp model: best band setup + its own BUY (expected profit, P(hit), order flow)
+            from .scalp_model import scalp_signal
+            best = self.scalp_model.best({k: (None if (isinstance(v, float) and not math.isfinite(v)) else v)
+                                          for k, v in x.to_dict().items()})
+            out.update(best or {})
+            out["scalp_signal"], _ = scalp_signal(best, out.get("buyers_1m"))
+        except Exception:  # noqa: BLE001 - never stop predictions
+            log.exception("scalp model step failed")
         cols = list(out)
         self.conn.execute(f"INSERT INTO predictions ({','.join(cols)}) VALUES ({','.join('?' * len(cols))})",
                           [out[c] for c in cols])
