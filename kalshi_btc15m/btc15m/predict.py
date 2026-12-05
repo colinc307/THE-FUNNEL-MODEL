@@ -101,6 +101,8 @@ class Predictor:
         self.last_snapshot_ts = 0.0
         from .paper import PaperBook
         self.paper = PaperBook(self.conn, fee_coef=s.taker_fee_coef)
+        from .scalp import ScalpBook
+        self.scalps = ScalpBook(self.conn, fee_coef=s.taker_fee_coef)
         self.recent_candidates: dict[str, list] = {}
 
     def _maybe_reload(self) -> None:
@@ -190,6 +192,8 @@ class Predictor:
         try:
             self.paper.on_prediction(out, snap)
             self.paper.settle()
+            self.scalps.on_prediction(out, snap)
+            self.scalps.settle()
         except Exception:  # noqa: BLE001 - paper trading must never stop predictions
             log.exception("paper trading step failed")
         return out

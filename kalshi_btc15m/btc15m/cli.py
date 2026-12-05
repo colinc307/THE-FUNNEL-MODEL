@@ -54,6 +54,13 @@ def cmd_backfill(args, s: Settings) -> None:
     asyncio.run(backfill.run(s, args.days, args.what))
 
 
+def cmd_scalp(args, s: Settings) -> None:
+    from . import scalp
+    path = f"{args.reports}/scalp_report.md"
+    scalp.report(scalp.load_oos(args.reports), path)
+    print(open(path, encoding="utf-8").read())
+
+
 def cmd_train(args, s: Settings) -> None:
     import logging
     from . import db, model
@@ -61,6 +68,8 @@ def cmd_train(args, s: Settings) -> None:
     setup_logging(False)
     logging.getLogger("btc15m.model").setLevel(logging.INFO)
     meta = model.train_and_report(db.connect(s.db_path), args.reports, args.models)
+    from . import scalp
+    scalp.report(scalp.load_oos(args.reports), f"{args.reports}/scalp_report.md")
     print(open(f"{args.reports}/phase2_report.md", encoding="utf-8").read())
     print(f"champion: {meta['champion']}  (models saved to {args.models}/models.pkl)")
 
@@ -182,7 +191,8 @@ def main(argv: list[str] | None = None) -> None:
     for name, hlp in (("train", "walk-forward evaluation + fit models (Phase 2)"),
                       ("predict", "live predictions with confidence + order flow (paper only)"),
                       ("review", "score live predictions and list weaknesses"),
-                      ("improve", "retrain + review + log what changed (run periodically)")):
+                      ("improve", "retrain + review + log what changed (run periodically)"),
+                      ("scalp", "backtest buy-in-a-band / sell-at-take-profit scalps (after train)")):
         sp = sub.add_parser(name, help=hlp)
         sp.add_argument("--models", default=str(ROOT / "data" / "models"))
         sp.add_argument("--reports", default=str(ROOT / "reports"))
@@ -200,7 +210,7 @@ def main(argv: list[str] | None = None) -> None:
     if args.db:
         s.db_path = args.db
     {"record": cmd_record, "status": cmd_status, "backfill": cmd_backfill,
-     "train": cmd_train, "predict": cmd_predict, "review": cmd_review, "web": cmd_web, "serve": cmd_serve, "improve": cmd_improve}[args.cmd](args, s)
+     "train": cmd_train, "scalp": cmd_scalp, "predict": cmd_predict, "review": cmd_review, "web": cmd_web, "serve": cmd_serve, "improve": cmd_improve}[args.cmd](args, s)
 
 
 if __name__ == "__main__":

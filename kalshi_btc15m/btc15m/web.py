@@ -26,6 +26,7 @@ from urllib.parse import parse_qs, urlparse
 
 from . import db
 from .config import Settings
+from .scalp import live_summary as scalp_summary
 from .signal import evaluate as eval_signal
 
 log = logging.getLogger("btc15m.web")
@@ -192,6 +193,7 @@ class StateBuilder:
                 "by_grade": {r["grade"]: {"n": r["n"], "hit": r["hit"]} for r in grades},
                 "signals": {"n": sig["n"] or 0, "wins": sig["w"] or 0},
                 "paper": paper,
+                "scalps": scalp_summary(self.conn),
             },
             "model": self.meta(),
         }

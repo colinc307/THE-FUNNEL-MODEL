@@ -250,6 +250,10 @@ footer{color:var(--faint);font-size:12px;text-align:center;padding:0 20px 30px}
     <table><thead><tr><th>Strategy</th><th class="r">Trades</th><th class="r">Settled</th><th class="r">Win rate</th><th class="r">P&amp;L</th></tr></thead>
       <tbody id="paper"></tbody></table>
     <div class="note">“signal” trades only when the dashboard says BUY. Small samples mean nothing: wait for hundreds of trades.</div>
+    <h2 style="margin-top:14px">Scalps <small>buy in a band, sell at the bid at the take-profit, fee on both legs</small></h2>
+    <table><thead><tr><th>Strategy</th><th class="r">Trades</th><th class="r">Closed</th><th class="r">Hit TP</th><th class="r">Win rate</th><th class="r">P&amp;L</th></tr></thead>
+      <tbody id="scalps"></tbody></table>
+    <div class="note">“random_control” picks the side by coin flip: a scalp rule only has an edge if it beats that row. Backtest: <code>btc15m scalp</code>.</div>
   </section>
 
   <!-- SCREENSHOT -->
@@ -414,6 +418,9 @@ function render(){
      <td>${r.signal?`BUY ${r.signal} <span class="${r.signal_won?'up':'down'}">${r.signal_won?'won':'lost'}</span>`:'<span class="muted">waited</span>'}</td></tr>`).join('') || '<tr><td colspan="6" class="muted">none yet</td></tr>';
   $('paper').innerHTML = ((rec.paper)||[]).map(r=>`<tr><td>${esc(r.strategy)}</td><td class="r num">${r.trades}</td><td class="r num">${r.settled}</td><td class="r num">${r.win_rate==null?'--':pct(r.win_rate,0)}</td>
      <td class="r num ${r.pnl>0?'up':r.pnl<0?'down':''}">${r.pnl==null?'--':(r.pnl>=0?'+':'-')+fmtUsd(Math.abs(r.pnl))}</td></tr>`).join('') || '<tr><td colspan="5" class="muted">no paper trades yet</td></tr>';
+  $('scalps').innerHTML = ((rec.scalps)||[]).map(r=>`<tr><td>${esc(r.strategy.replace(/^scalp_/,''))}</td><td class="r num">${r.trades}</td><td class="r num">${r.closed}</td>
+     <td class="r num">${r.tp_rate==null?'--':pct(r.tp_rate,0)}</td><td class="r num">${r.win_rate==null?'--':pct(r.win_rate,0)}</td>
+     <td class="r num ${r.pnl>0?'up':r.pnl<0?'down':''}">${r.pnl==null?'--':(r.pnl>=0?'+':'-')+fmtUsd(Math.abs(r.pnl))}</td></tr>`).join('') || '<tr><td colspan="6" class="muted">no scalps yet</td></tr>';
 
   // summary strip
   const leanTxt = !lean.dir ? '—' : lean.confidence < 0.6 ? '◆ MIXED' : (lean.dir==='UP'?'▲ ':'▼ ')+lean.dir+' '+Math.round(lean.confidence*100)+'%';

@@ -75,6 +75,12 @@ Updates every second over Server-Sent Events. Panels:
   the model says, you pay Kalshi's price. Needs `btc15m train` (2+ market-free estimates). The zones
   are drawn on the live chart, and they are also model features, so `btc15m train` reports whether
   they improve out-of-sample accuracy (there is little published evidence that they do at 15 minutes).
+* **Scalps** (sell early instead of holding to settlement): buy the side the market-free model favours
+  when its ask is inside a band, sell at the bid when it reaches a take-profit, taker fee on both legs.
+  Live paper strategies: 40-60c -> 75c, 40-60c -> 85c, 25-40c -> 55c, plus a coin-flip control.
+  Backtest every band/take-profit/stop combination with `btc15m scalp` (also run by `btc15m train`;
+  writes `reports/scalp_report.md`). In a fair market a scalp is worth about zero before costs, so a
+  rule only has an edge if it beats its RANDOM row and its whole confidence interval is above zero.
 * **Pressure meter**: taker buy vs sell share over 30 s / 60 s / 5 min, and the Kalshi book.
 * **Live chart**: BTC vs target with the settlement minute shaded and 5 s order-flow bars;
   a second chart shows P(UP) from the Kalshi price and the experimental model through the window.
