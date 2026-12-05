@@ -31,7 +31,7 @@ function Get-Btc15m([string]$name) {
 }
 
 if ($Stop) {
-    foreach ($name in "record", "predict", "web") {
+    foreach ($name in "record", "predict", "web", "daily") {
         Get-Btc15m $name | ForEach-Object {
             Stop-Process -Id $_.ProcessId -Force
             Write-Host "stopped $name (pid $($_.ProcessId))"
@@ -62,4 +62,5 @@ function Start-Btc15m([string]$name, [string[]]$extra = @()) {
 Start-Btc15m "record"
 Start-Btc15m "predict"
 Start-Btc15m "web" @("--port", "$Port")
+Start-Btc15m "daily" @("--loop")        # every candle collected + retrain once a day
 Write-Host "dashboard: http://localhost:$Port   (stop everything: .\scripts\start.ps1 -Stop)"

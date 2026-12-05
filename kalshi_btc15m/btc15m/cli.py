@@ -139,6 +139,56 @@ def cmd_improve(args, s: Settings) -> None:
     print("\n".join(lines))
 
 
+def daily_cycle(args, s: Settings) -> None:
+    """Collect every candle since the last run, then retrain and re-score (one cycle)."""
+    import logging
+    from . import backfill, scalp
+    log = logging.getLogger("btc15m.daily")
+    log.info("daily: collecting %.0f days of 1-min candles (Kalshi windows + BTC)", args.days)
+    try:
+        asyncio.run(backfill.run(s, args.days, "all"))
+    except Exception:  # noqa: BLE001 - offline / API hiccup: still retrain on what we have
+        log.exception("daily: candle collection failed; retraining on the data already stored")
+    log.info("daily: retraining on everything")
+    cmd_improve(args, s)                       # retrain + review + improvement_log.md
+    scalp.report(scalp.load_oos(args.reports), f"{args.reports}/scalp_report.md")
+    log.info("daily: done; the predictor picks up the new models automatically")
+
+
+def cmd_daily(args, s: Settings) -> None:
+    """`btc15m daily`: run one cycle now. `--loop`: keep running, one cycle a day at --hour UTC
+    (and one at start-up if the models are more than 20 hours old)."""
+    import logging
+    import os
+    from .recorder import setup_logging
+    setup_logging(False)
+    log = logging.getLogger("btc15m.daily")
+    _lock = single_instance(s, "daily")       # noqa: F841 - held for the life of the process
+    if not args.loop:
+        daily_cycle(args, s)
+        return
+    pkl = os.path.join(args.models, "models.pkl")
+    while True:
+        age_h = (time.time() - os.path.getmtime(pkl)) / 3600 if os.path.exists(pkl) else 1e9
+        if age_h > 20:
+            try:
+                daily_cycle(args, s)
+            except Exception:  # noqa: BLE001 - a bad day must not stop tomorrow's run
+                log.exception("daily cycle failed; will try again at the next scheduled time")
+        now = time.time()
+        day = now - now % 86400
+        nxt = day + args.hour * 3600 + 7 * 60   # :07 past the hour, away from busy :00
+        if nxt <= now:
+            nxt += 86400
+        log.info("daily: next run %s UTC", time.strftime("%Y-%m-%d %H:%M", time.gmtime(nxt)))
+        while time.time() < nxt:
+            time.sleep(min(600, max(1, nxt - time.time())))
+        try:
+            daily_cycle(args, s)
+        except Exception:  # noqa: BLE001
+            log.exception("daily cycle failed; will try again tomorrow")
+
+
 def cmd_status(args, s: Settings) -> None:
     from . import db
     conn = db.connect(s.db_path)
@@ -196,6 +246,13 @@ def main(argv: list[str] | None = None) -> None:
         sp = sub.add_parser(name, help=hlp)
         sp.add_argument("--models", default=str(ROOT / "data" / "models"))
         sp.add_argument("--reports", default=str(ROOT / "reports"))
+    dl = sub.add_parser("daily", help="collect every new candle, retrain, re-score (--loop: once a day)")
+    dl.add_argument("--days", type=float, default=3, help="how far back to collect (default 3 days; "
+                    "windows already stored are skipped)")
+    dl.add_argument("--loop", action="store_true", help="keep running and repeat every day")
+    dl.add_argument("--hour", type=int, default=9, help="UTC hour for the daily run (default 9 = 4-5 am ET)")
+    dl.add_argument("--models", default=str(ROOT / "data" / "models"))
+    dl.add_argument("--reports", default=str(ROOT / "reports"))
     w = sub.add_parser("web", help="live dashboard at http://localhost:8000 (read-only, paper only)")
     w.add_argument("--host", default="127.0.0.1", help="0.0.0.0 to reach it from other devices on your network")
     w.add_argument("--port", type=int, default=8000)
@@ -210,7 +267,7 @@ def main(argv: list[str] | None = None) -> None:
     if args.db:
         s.db_path = args.db
     {"record": cmd_record, "status": cmd_status, "backfill": cmd_backfill,
-     "train": cmd_train, "scalp": cmd_scalp, "predict": cmd_predict, "review": cmd_review, "web": cmd_web, "serve": cmd_serve, "improve": cmd_improve}[args.cmd](args, s)
+     "train": cmd_train, "scalp": cmd_scalp, "daily": cmd_daily, "predict": cmd_predict, "review": cmd_review, "web": cmd_web, "serve": cmd_serve, "improve": cmd_improve}[args.cmd](args, s)
 
 
 if __name__ == "__main__":
