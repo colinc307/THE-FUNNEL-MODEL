@@ -41,3 +41,26 @@ def test_grades():
     # CVD divergence: price down 5 min, net buying -> long point
     d = cf.grade({"zmom5": -1.0, "flow300": 0.3})
     assert any(r["name"] == "CVD divergence" and r["dir"] == 1 for r in d["reasons"])
+
+
+def test_regime_short_term_vs_long_term():
+    # long downtrend, then a sharp 3-minute bounce -> short-term LONG inside a long-term SHORT
+    rng = np.random.default_rng(0)
+    c = list(100 * np.exp(np.cumsum(rng.normal(-0.0004, 0.0003, 90)))) 
+    c += [c[-1] * 1.001, c[-1] * 1.002, c[-1] * 1.003]
+    sig = cf.minute_signals(bars(c, wick=0.01))
+    last = sig.iloc[-1]
+    assert last["lt_dir"] == -1 and last["st_dir"] == 1
+    r = cf.regime(last.to_dict())
+    assert r["label"] == "BOUNCE" and "short-term LONG inside a long-term SHORT" in r["text"]
+    assert cf.regime({"lt_dir": 1, "st_dir": -1})["label"] == "PULLBACK"
+    assert cf.regime({})["label"] is None
+
+
+def test_scalp_setup_type_from_side():
+    from btc15m.scalp_model import _regime_of, side_features, BANDS
+    r = {"lt_dir": -1, "st_dir": 1, "z60": -2.0, "z3": 1.5}
+    assert _regime_of(r, "YES") == "counter-trend scalp (bounce)"
+    assert _regime_of(r, "NO") == "buy the dip (pullback)"          # short in a downtrend that is bouncing
+    f = side_features(r, "YES", 0.4, BANDS[0])
+    assert f["counter"] == 1 and f["with_lt"] == -1 and f["with_st"] == 1 and f["f_z60"] == -2.0

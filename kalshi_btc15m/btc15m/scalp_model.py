@@ -77,6 +77,9 @@ FEATURES = [
     "z_against", "z_support", "brk_for", "brk_against", "block",
     "f_clv3", "f_clv5",
     "f_flow60", "f_flow300", "f_book", "f_kimb",
+    # short-term vs long-term trend (btc15m/confluence.py), seen from the side bought:
+    # with_lt/with_st = +1 trend in our favour, -1 against; counter = short-term with us, long-term against
+    "f_z60", "f_z3", "with_lt", "with_st", "counter", "pullback_vs",
     "hour_sin", "hour_cos", "weekend",
 ]
 
@@ -100,6 +103,9 @@ def side_features(r: dict, side: str, entry: float, band: Band) -> dict:
         "f_clv3": s * g("clv3"), "f_clv5": s * g("clv5"),
         "f_flow60": s * g("flow60"), "f_flow300": s * g("flow300"),
         "f_book": s * g("book_imb"), "f_kimb": s * g("kalshi_imb"),
+        "f_z60": s * g("z60"), "f_z3": s * g("z3"), "with_lt": s * g("lt_dir"), "with_st": s * g("st_dir"),
+        "counter": float(s * g("st_dir") == 1 and s * g("lt_dir") == -1),    # e.g. long the bounce in a downtrend
+        "pullback_vs": float(s * g("st_dir") == -1 and s * g("lt_dir") == 1),  # e.g. long while the uptrend dips
         "hour_sin": g("hour_sin"), "hour_cos": g("hour_cos"), "weekend": g("weekend"),
     }
 
@@ -134,6 +140,20 @@ def _outcome(side, entry, tp, future, y):
     return 0, float(won) - entry - fee_in
 
 
+def _regime_of(r: dict, side: str) -> str:
+    """Setup type from the side's point of view."""
+    s = 1 if side == "YES" else -1
+    try:
+        lt, st = int(r["lt_dir"]) * s, int(r["st_dir"]) * s
+    except (KeyError, TypeError, ValueError):
+        return "unknown"
+    if lt == 1:
+        return "with trend" if st >= 0 else "buy the dip (pullback)"
+    if lt == -1:
+        return "counter-trend scalp (bounce)" if st == 1 else "against trend"
+    return "chop"
+
+
 def build_dataset(df: pd.DataFrame) -> pd.DataFrame:
     """Every setup in `df` (rows from features.load_dataset) with its simulated outcome."""
     rows = []
@@ -146,6 +166,7 @@ def build_dataset(df: pd.DataFrame) -> pd.DataFrame:
             for side, band, ask in candidates(r):
                 hit, pnl = _outcome(side, ask, band.target(ask), recs[i + 1:], r["y"])
                 rows.append({**side_features(r, side, ask, band), "ticker": tk, "ts": r["ts"],
+                             "regime": _regime_of(r, side),
                              "close_ts": r["close_ts"], "side": side, "band": band.name,
                              "hit": hit, "pnl": pnl, "source": r.get("source")})
     return pd.DataFrame(rows)
@@ -206,6 +227,12 @@ def report_lines(o: pd.DataFrame) -> list[str]:
         for ph in (0.55, 0.65):
             m = (ob["p_hit"] >= ph) & (ob["exp_pnl"] >= 0.02)
             lines.append(f"| | model: P(hit) ≥ {ph:.0%} and expected ≥ +2c " + _stats(first_per_window(ob, m)))
+    if "regime" in o:
+        lines += ["", "### By setup type (short-term vs long-term trend, from the side bought)", "",
+                  "| setup type | selection | scalps | hit TP | win rate | avg ¢ [95% CI] |", "|---|---|---|---|---|---|"]
+        for rg, orr in o.groupby("regime"):
+            lines.append(f"| {rg} | every setup " + _stats(first_per_window(orr, np.ones(len(orr), bool))))
+            lines.append(f"| | model: expected ≥ +2c " + _stats(first_per_window(orr, orr["exp_pnl"] >= 0.02)))
     lines += ["", "The model helps only if its rows beat 'every setup' and 'random', with intervals above zero. "
               "Live order-flow features exist only since live recording began, so their effect grows as the "
               "daily retrain adds live windows.", ""]
@@ -271,7 +298,7 @@ class LiveScalpModel:
         i = int(np.argmax(ep))
         side, band, ask = cands[i]
         return {"scalp_side": side, "scalp_band": band.name, "scalp_entry": ask, "scalp_tp": band.target(ask),
-                "scalp_p_hit": float(ph[i]), "scalp_exp": float(ep[i])}
+                "scalp_p_hit": float(ph[i]), "scalp_exp": float(ep[i]), "scalp_regime": _regime_of(r, side)}
 
 
 def scalp_signal(best: dict | None, buyers_1m, min_exp=0.02, min_p_hit=0.55) -> tuple[str | None, list]:

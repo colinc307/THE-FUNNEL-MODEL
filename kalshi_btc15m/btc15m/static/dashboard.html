@@ -60,6 +60,9 @@ canvas.chart{width:100%;display:block}
 .tip{position:absolute;pointer-events:none;background:#0b0c0e;border:1px solid var(--line);border-radius:8px;padding:8px 10px;font-size:12px;display:none;white-space:nowrap;z-index:3;box-shadow:0 6px 20px rgba(0,0,0,.4)}
 .legend{display:flex;gap:16px;flex-wrap:wrap;font-size:12px;color:var(--muted);margin-top:8px}
 .cbar{display:flex;gap:6px;align-items:center;margin:0 0 8px;flex-wrap:wrap}
+.regime{border:1px solid var(--grid,#333);border-radius:10px;padding:8px 10px;margin:0 0 10px}
+.regime .rgl{font-weight:800;font-size:15px;letter-spacing:.02em}
+.regime .rgt{font-size:13px;margin-top:2px}.regime .rga{font-size:12px;color:var(--muted);margin-top:4px}
 .cbar button{background:transparent;border:1px solid var(--grid,#333);color:var(--muted);border-radius:6px;padding:3px 10px;font:inherit;font-size:12px;cursor:pointer}
 .cbar button.on{color:var(--text,#eee);border-color:var(--blue)}
 #cHover{font-family:ui-monospace,monospace;font-size:12px;margin-left:8px}
@@ -188,6 +191,7 @@ footer{color:var(--faint);font-size:12px;text-align:center;padding:0 20px 30px}
   <!-- SCALP SETUP -->
   <section class="card c4" aria-labelledby="h-scalp">
     <h2 id="h-scalp">Scalp setup <small>bands (25-40→55, 40-60→75, 40-50→65) or a +10c / +20c swing at any price</small></h2>
+    <div class="regime" id="rgBox"><div class="rgl" id="rgLabel">-</div><div class="rgt" id="rgText"></div><div class="rga" id="rgAdv"></div></div>
     <div class="signal" id="scBox">
       <div class="big" id="scAction">WAITING</div>
       <div class="sub" id="scReason">-</div>
@@ -448,8 +452,14 @@ function render(){
   $('scBox').className = 'signal '+(SC.signal==='YES'?'buyyes':SC.signal==='NO'?'buyno':'');
   $('scAction').className = 'big '+(SC.signal==='YES'?'up':SC.signal==='NO'?'down':'wait');
   $('scReason').textContent = !SC.trained ? 'Scalp model not trained yet: run `btc15m train`'
-    : sb ? `${sb.scalp_side==='YES'?'UP':'DOWN'} · buy ≤ ${(sb.scalp_entry*100).toFixed(0)}¢ → sell at ${(sb.scalp_tp*100).toFixed(0)}¢ · ${pct(sb.scalp_p_hit,0)} chance · expected ${cents(sb.scalp_exp)}`
+    : sb ? `${sb.scalp_side==='YES'?'UP':'DOWN'} · buy ≤ ${(sb.scalp_entry*100).toFixed(0)}¢ → sell at ${(sb.scalp_tp*100).toFixed(0)}¢ · ${pct(sb.scalp_p_hit,0)} chance · expected ${cents(sb.scalp_exp)}${sb.scalp_regime?' · '+sb.scalp_regime:''}`
     : 'no setup right now (needs 4-14 min left)';
+  const RG=SC.regime||{};
+  const arrow=d=>d>0?'<span class="up">▲ up</span>':d<0?'<span class="down">▼ down</span>':'<span class="muted">– flat</span>';
+  $('rgLabel').innerHTML = RG.label ? `${esc(RG.label)} <span class="muted" style="font-weight:400;font-size:12px">· 60-min ${arrow(RG.lt)} · 3-min ${arrow(RG.st)}</span>` : 'Trend state';
+  $('rgLabel').className = 'rgl '+(RG.label&&RG.label.includes('BOUNCE')?'up':RG.label&&RG.label.includes('PULLBACK')?'down':RG.lt>0?'up':RG.lt<0?'down':'wait');
+  $('rgText').textContent = RG.text||'';
+  $('rgAdv').textContent = RG.advice ? '→ '+RG.advice : '';
   const W=SC.watch||null;
   $('scWatch').innerHTML = !W ? '<div class="muted">waiting for fresh data</div>' : ['YES','NO'].map(sd=>{const w=W[sd]; const sell=w.action==='SELL';
     return `<li><span class="ic ${sell?'down':'up'}">${sell?'⚠':'✓'}</span><span>Holding ${sd==='YES'?'▲ UP (YES)':'▼ DOWN (NO)'} · bid ${w.bid==null?'--':(w.bid*100).toFixed(0)+'¢'}</span><span class="d"><b class="${sell?'down':'up'}">${w.action}</b> · ${esc(w.why)}</span></li>`;}).join('');

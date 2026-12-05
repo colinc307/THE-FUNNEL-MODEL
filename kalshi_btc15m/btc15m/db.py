@@ -194,6 +194,12 @@ MIGRATIONS = [
     ("predictions", "setup_grade", "TEXT"),
     ("predictions", "setup_score", "REAL"),
     ("predictions", "setup_why", "TEXT"),
+    # short-term vs long-term trend
+    ("predictions", "lt_dir", "REAL"),
+    ("predictions", "st_dir", "REAL"),
+    ("predictions", "z60", "REAL"),
+    ("predictions", "z3", "REAL"),
+    ("predictions", "scalp_regime", "TEXT"),
 ]
 
 

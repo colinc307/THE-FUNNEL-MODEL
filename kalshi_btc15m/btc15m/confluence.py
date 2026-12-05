@@ -38,7 +38,7 @@ import pandas as pd
 from . import zones
 
 SIGNAL_COLS = ["sweep_bull", "sweep_bear", "fvg_bull", "fvg_bear", "rej_bull", "rej_bear",
-               "ema_trend", "rsi14", "rsi_d3"]
+               "ema_trend", "rsi14", "rsi_d3", "lt_dir", "st_dir", "z60", "z3"]
 WEIGHTS = {"Liquidity sweep": 2, "Break of structure": 2, "Fair value gap": 1, "Zone rejection": 1,
            "EMA trend": 1, "RSI momentum": 1, "Taker flow": 1, "CVD divergence": 1, "Model lean": 1}
 
@@ -76,7 +76,45 @@ def minute_signals(spot: pd.DataFrame) -> pd.DataFrame:
     loss = (-d.clip(upper=0)).ewm(alpha=1 / 14, adjust=False, min_periods=14).mean()
     out["rsi14"] = 100 - 100 / (1 + gain / loss.replace(0, np.nan))
     out["rsi_d3"] = out["rsi14"] - out["rsi14"].shift(3)
+    # multi-timeframe trend: long term = last 60 min, short term = last 3 min, each as a move in
+    # units of normal 1-min volatility (z), so "a trend" means the same in calm and wild markets
+    r1 = np.log(c).diff()
+    vol = r1.rolling(60, min_periods=30).std()
+    out["z60"] = np.log(c / c.shift(60)) / (vol * np.sqrt(60))
+    out["z3"] = np.log(c / c.shift(3)) / (vol * np.sqrt(3))
+    e60 = c.ewm(span=60, adjust=False, min_periods=45).mean()
+    lt = np.where((out["z60"] > 0.75) & (c > e60), 1.0, np.where((out["z60"] < -0.75) & (c < e60), -1.0, 0.0))
+    st = np.where(out["z3"] > 0.75, 1.0, np.where(out["z3"] < -0.75, -1.0, 0.0))
+    out["lt_dir"] = pd.Series(lt, index=out.index).where(out["z60"].notna())
+    out["st_dir"] = pd.Series(st, index=out.index).where(out["z3"].notna())
     return out
+
+
+REGIMES = {
+    (1, 1): ("TREND LONG", "long-term up, short-term up",
+             "with-trend: longs can be held longer (+20c / reversal exit); shorts are fades"),
+    (1, -1): ("PULLBACK", "short-term SHORT inside a long-term LONG",
+              "quick short scalp (+10c, tight exit) or wait for the dip to finish for a long"),
+    (1, 0): ("UPTREND, PAUSING", "long-term up, short-term flat", "longs on the next push; no short edge"),
+    (-1, -1): ("TREND SHORT", "long-term down, short-term down",
+               "with-trend: shorts can be held longer (+20c / reversal exit); longs are fades"),
+    (-1, 1): ("BOUNCE", "short-term LONG inside a long-term SHORT",
+              "quick long scalp (+10c, tight exit) or wait for the bounce to fail for a short"),
+    (-1, 0): ("DOWNTREND, PAUSING", "long-term down, short-term flat", "shorts on the next push; no long edge"),
+    (0, 1): ("CHOP, PUSHING UP", "no long-term trend, short-term up", "range: fade toward the middle, small targets"),
+    (0, -1): ("CHOP, PUSHING DOWN", "no long-term trend, short-term down", "range: fade toward the middle, small targets"),
+    (0, 0): ("CHOP", "no clear trend on either timeframe", "small targets only, or stand aside"),
+}
+
+
+def regime(r: dict) -> dict:
+    """Short-term vs long-term trend state, e.g. 'short-term LONG inside a long-term SHORT'."""
+    lt, st = _f(r.get("lt_dir")), _f(r.get("st_dir"))
+    if lt is None or st is None:
+        return {"label": None, "lt": None, "st": None, "text": "not enough price history yet", "advice": ""}
+    label, text, advice = REGIMES[(int(lt), int(st))]
+    return {"label": label, "lt": int(lt), "st": int(st), "z60": _f(r.get("z60")), "z3": _f(r.get("z3")),
+            "text": text, "advice": advice}
 
 
 def attach(rows: pd.DataFrame, spot: pd.DataFrame) -> pd.DataFrame:

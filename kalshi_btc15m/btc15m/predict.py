@@ -190,6 +190,7 @@ class Predictor:
             "p_model": None,
             **{k: _f(x.get(k)) for k in ("zmom5", "flow300", "sweep_bull", "sweep_bear", "fvg_bull", "fvg_bear",
                                          "rej_bull", "rej_bear", "ema_trend", "rsi14", "rsi_d3",
+                                         "lt_dir", "st_dir", "z60", "z3",
                                          "zmom1", "clv3", "spot", "strike", "res_level", "sup_level", "res_touches",
                                          "sup_touches", "z_res", "z_sup", "brk_up_level",
                                          "brk_dn_level", "brk_up_ago", "brk_dn_ago")},

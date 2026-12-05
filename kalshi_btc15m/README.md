@@ -102,6 +102,12 @@ Updates every second over Server-Sent Events. Panels:
   `btc15m train` measures each grade on history (`reports/grades_report.md`: right %, +10c swing hit,
   profit after fees) and the dashboard shows that record next to the live call. Every grade is also
   paper-traded (`grade_A_+10c`, `grade_B+_+10c`, `grade_C+_+10c`).
+* **Short-term vs long-term trend** (top of the Scalp card): the last 60 minutes and the last 3
+  minutes, each measured in units of normal volatility, give one of: TREND LONG, PULLBACK (short-term
+  short inside a long-term long), BOUNCE (short-term long inside a long-term short), TREND SHORT,
+  pausing trends and CHOP, with a one-line playbook. The scalp model uses the same state as inputs
+  (seen from the side bought: with-trend, counter-trend bounce, buy-the-dip, against-trend, chop),
+  labels each suggestion with it, and `reports/scalp_report.md` breaks results down by setup type.
 * **Daily scoreboard** (`btc15m daily`, every night): stores each model's live hit rate (UP/DOWN call
   10 / 5 / 1 min before close) and Brier vs the Kalshi price, and each paper strategy's trades, wins,
   losses, take-profit hits and P&L, by UTC day (`model_daily`, `strategy_daily` tables;

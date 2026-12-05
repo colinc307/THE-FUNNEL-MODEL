@@ -323,10 +323,11 @@ class StateBuilder:
             from pathlib import Path
             from .scalp_model import scalp_signal
             scalp["trained"] = (Path(self.models_dir) / "scalp_models.pkl").exists()
+            from .confluence import regime as _regime
             fresh = (pred and market and pred["ticker"] == market["ticker"] and pred.get("age", 99) <= 15
                      and market["snapshot_age"] <= 20)
-            best = ({k: pred[k] for k in ("scalp_side", "scalp_band", "scalp_entry", "scalp_tp",
-                                          "scalp_p_hit", "scalp_exp")}
+            best = ({k: pred.get(k) for k in ("scalp_side", "scalp_band", "scalp_entry", "scalp_tp",
+                                              "scalp_p_hit", "scalp_exp", "scalp_regime")}
                     if fresh and pred.get("scalp_side") else None)
             side, checks = scalp_signal(best, pred.get("buyers_1m") if pred else None)
             scalp.update(best=best, signal=side, checks=[{"name": n, "ok": ok, "detail": d} for n, ok, d in checks])
@@ -342,6 +343,7 @@ class StateBuilder:
                     watch[sd] = {"bid": bid, "action": "SELL" if rev or late else "HOLD",
                                  "why": "under 90 s left: the settlement average is forming" if late and not rev else why}
                 scalp["watch"] = watch
+                scalp["regime"] = _regime(pred)
                 scalp["open"] = [dict(r) for r in self.conn.execute(
                     "SELECT strategy, side, entry_price, qty, peak FROM paper_scalps "
                     "WHERE ticker=? AND exit_ts IS NULL", (pred["ticker"],))]
