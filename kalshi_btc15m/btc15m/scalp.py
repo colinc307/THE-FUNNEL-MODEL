@@ -65,9 +65,10 @@ class ScalpRule:
 
 LIVE_SCALPS = [
     # a short list on purpose: with a dozen strategies one of them looks good by luck
-    ScalpRule("scalp_25-40_to_55", entry_lo=0.25, entry_hi=0.40, take_profit=0.55),
+    # removed 2026-12-08 after the walk-forward replay (whole 95% interval below 0):
+    #   scalp_40-60_reversal  -4.2c/contract over 5,042 trades, 0/11 weeks winning
+    #   scalp_25-40_to_55     -8.7c/contract over 77 trades
     # let winners run, sell on a reversal (flow + momentum against, zone break) or a 7c pullback
-    ScalpRule("scalp_40-60_reversal", take_profit=0.90, reversal=True, trail_arm=0.10),
     ScalpRule("scalp_25-40_reversal", entry_lo=0.25, entry_hi=0.40, take_profit=0.80, reversal=True, trail_arm=0.10),
     # the scalp model's own BUY signals (P(hit) + expected profit + order flow)
     ScalpRule("scalp_model_25-40_to_55", entry_lo=0.25, entry_hi=0.40, take_profit=0.55, direction="scalp_model",

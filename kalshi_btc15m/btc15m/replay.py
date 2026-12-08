@@ -202,7 +202,10 @@ def live_since(conn) -> tuple[float | None, dict]:
             out[name] = summarize(x)
     except Exception:  # noqa: BLE001 - no scalps table yet
         pass
-    return since, out
+    from .paper import DEFAULT_STRATEGIES
+    from .scalp import LIVE_SCALPS
+    active = {st.name for st in DEFAULT_STRATEGIES} | {r.name for r in LIVE_SCALPS}
+    return since, {k: v for k, v in out.items() if k in active}   # retired strategies drop out
 
 
 # ----------------------------------------------------------------- report
