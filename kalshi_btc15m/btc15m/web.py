@@ -221,6 +221,7 @@ class StateBuilder:
             "scoreboard": _stats.history(self.conn),
             "recent": recent,
             "calls": self.call_history(now),
+            "replay": self.replay_state(),
             "record": {
                 "windows_scored": n_live,
                 "by_grade": {r["grade"]: {"n": r["n"], "hit": r["hit"]} for r in grades},
@@ -232,6 +233,18 @@ class StateBuilder:
         }
         self._slow_ts = now
         return self._slow
+
+    def replay_state(self) -> dict | None:
+        """reports/replay.json (written by train / daily) with live results refreshed now."""
+        p = Path(self.reports_dir) / "replay.json"
+        try:
+            r = json.loads(p.read_text(encoding="utf-8")) if p.exists() else None
+        except (OSError, ValueError):
+            return None
+        if r is not None:
+            from .replay import live_since
+            r["live_since"], r["live"] = live_since(self.conn)
+        return r
 
     # ----- extra inputs and edge checks (perp, implied vol, events, Polymarket, lag, gate) -----
     def edge_inputs(self, now: float, pred: dict | None, market: dict | None) -> dict:

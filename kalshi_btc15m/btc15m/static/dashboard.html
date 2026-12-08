@@ -361,6 +361,14 @@ footer{color:var(--faint);font-size:12px;text-align:center;padding:0 20px 30px}
     <div class="note">Every entry needs expected profit ≥ 1¢ per contract after fees. PROVEN = 100+ trades with the whole interval above +1¢; LOSING = whole interval below 0 (after 200 trades it stops trading). Maker rows show how often a resting bid actually filled. Backtest: <code>btc15m scalp</code>.</div>
   </section>
 
+  <!-- BACKTEST VS LIVE -->
+  <section class="card c6" aria-labelledby="h-replay">
+    <h2 id="h-replay">Backtest vs live <small>today's rules on history (walk-forward) · live since the upgrade</small></h2>
+    <table><thead><tr><th>Strategy</th><th class="r">Backtest trades</th><th class="r">Backtest ¢/contract [95% CI]</th><th class="r">Winning weeks</th><th class="r">Live trades</th><th class="r">Live ¢/contract</th></tr></thead>
+      <tbody id="replay"></tbody></table>
+    <div class="note" id="replayNote"></div>
+  </section>
+
   <!-- ACCURACY OVER TIME -->
   <section class="card c6" aria-labelledby="h-acc">
     <h2 id="h-acc">Accuracy over time <small>daily, UTC days, live only (also reports/scoreboard.md)</small></h2>
@@ -489,6 +497,7 @@ function render(){
 
   renderCall();
   renderEdge();
+  renderReplay();
 
   // graded setup
   const GS=S.setup||{}, gdir=GS.direction, gg=GS.grade;
@@ -652,6 +661,24 @@ function niceTicks(lo,hi,n){ const span=hi-lo, step0=span/n, mag=Math.pow(10,Mat
 
 const P = {L:70, R:14, T:10};
 const PALETTE=['#3b82f6','#0aac23','#eb6263','#fbb315','#a78bfa','#22d3ee','#f472b6','#94a3b8'];
+function renderReplay(){
+  const R=S.replay; if(!R){ $('replay').innerHTML='<tr><td colspan="6" class="muted">runs after the next <code>btc15m train</code> (or <code>btc15m replay</code>)</td></tr>'; return; }
+  const L=R.live||{}, f=v=>v==null||isNaN(v)?'':(v>=0?'+':'')+v.toFixed(1);
+  const names={signal_model:'signal · model mode',signal_model_no_band_gate:'signal · model, no band gate',signal_confidence:'signal · confidence mode',signal_edge:'signal · edge mode'};
+  const row=(k,r,lv,head)=>`<tr><td>${esc(names[k]||k.replace(/^scalp_/,''))}</td><td class="r num">${r&&r.n||0}</td>
+    <td class="r num ${r&&r.avg_c>0?'up':r&&r.avg_c<0?'down':''}">${r&&r.n?f(r.avg_c)+(r.n>1?` <span class="muted">[${f(r.lo_c)}, ${f(r.hi_c)}]</span>`:''):'--'}</td>
+    <td class="r num">${r&&r.weeks?r.weeks_up+'/'+r.weeks:''}</td><td class="r num">${lv&&lv.n||0}</td>
+    <td class="r num ${lv&&lv.avg_c>0?'up':lv&&lv.avg_c<0?'down':''}">${lv&&lv.n?f(lv.avg_c):'--'}</td></tr>`;
+  const grp=t=>`<tr><td colspan="6" class="muted" style="padding-top:8px">${t}</td></tr>`;
+  let h=grp('Trade signal')+Object.entries(R.signals||{}).map(([k,r])=>row(k,r,k==='signal_'+R.mode?L.signal:null)).join('');
+  h+=grp('Paper strategies (hold to settlement)')+Object.entries(R.paper||{}).map(([k,r])=>row(k,r,L[k])).join('');
+  h+=grp('Scalps (taker)')+Object.entries(R.scalps||{}).map(([k,r])=>row(k,r,L[k])).join('');
+  const extra=Object.keys(L).filter(k=>k!=='signal'&&!(k in (R.paper||{}))&&!(k in (R.scalps||{})));
+  if(extra.length) h+=grp('Live only (needs order flow / maker fills / scalp model: no 1-minute history)')+extra.map(k=>row(k,null,L[k])).join('');
+  $('replay').innerHTML=h;
+  const day=t=>t?new Date(t*1000).toISOString().slice(0,10):'n/a';
+  $('replayNote').innerHTML=`History ${R.windows} windows, ${day(R.from)} to ${day(R.to)}; ask + 0.5¢ slippage + fee, one trade per window. An edge needs the whole interval above 0, most weeks winning, and live landing inside the backtest range. Full table: reports/performance.md.`;
+}
 function renderEdge(){
   const E=S.edge||{}, n=E.now||{}, f=(v,d=1)=>v==null?'--':(v>=0?'+':'')+v.toFixed(d);
   const ago=a=>a==null?'':a<90?`${a.toFixed(0)}s ago`:`${(a/60).toFixed(0)} min ago`;

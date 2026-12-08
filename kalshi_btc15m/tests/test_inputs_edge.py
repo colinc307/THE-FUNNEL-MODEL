@@ -184,3 +184,30 @@ def test_lag_measure_detects_delay():
     df = pd.DataFrame({"ts": t, "ticker": "T", "secs_left": 900 - t, "p_base": fair, "p_market": mid})
     r = lag.measure(df)
     assert r["events"] > 0 and r["catch_up"][0] < 0.2 and r["catch_up"][15] > 0.9 and 5 <= r["half_s"] <= 10
+
+
+def test_replay_signal_and_paper(tmp_path):
+    from btc15m import replay
+    from btc15m.config import Settings
+    rows = []
+    for i in range(200):
+        up = i % 4 != 0                      # the market-free models are right 75% of the time
+        for m, left in enumerate((780, 720, 660)):
+            rows.append({"ticker": f"W{i:03d}", "ts": i * 900 + m * 60, "close_ts": i * 900 + 900.0,
+                         "secs_left": left, "y": int(up), "mid": 0.55, "yes_bid": 0.54, "yes_ask": 0.56,
+                         "p_market": 0.55, "p_base": 0.85, "p_baseline_cal": 0.84, "p_lgbm_nomkt": 0.86,
+                         "p_lr": 0.6, "p_lgbm_resid": 0.6, "p_market_cal": 0.55, "p_lgbm": 0.6,
+                         "spot": 100.0, "strike": 99.0, "res_level": None, "sup_level": None,
+                         "brk_up_ago": None, "brk_dn_ago": None})
+    oos = pd.DataFrame(rows)
+    s = Settings(signal_min_confidence=0.75)
+    t = replay.replay_signal(oos, s, "model", use_bands=False, bands={})
+    assert len(t) == 200 and t["price"].iloc[0] == pytest.approx(0.565)       # 2nd minute (stability), ask + 0.5c
+    assert t["pnl"].mean() == pytest.approx(0.75 - 0.565 - 0.0174, abs=0.002)
+    assert replay.replay_signal(oos, s, "edge", True, {}).empty                 # no proven model -> never trades
+    r = replay.summarize(t["pnl"], t["close_ts"] // (7 * 86400))
+    assert r["n"] == 200 and r["lo_c"] > 0 and r["weeks"] >= 1
+    p = replay.replay_paper(oos, s)
+    assert p["base_5c"]["n"] == 200 and p["base_5c"]["avg_c"] > 0
+    conn = db.connect(str(tmp_path / "r.sqlite"))
+    assert replay.live_since(conn) == (None, {})

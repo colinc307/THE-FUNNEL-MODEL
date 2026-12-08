@@ -325,3 +325,12 @@ What changed, and how to read it on the dashboard's **Edge checks & inputs** car
 
 After pulling: `btc15m backfill --what dvol --days 90`, then `btc15m train`, and restart the
 recorder, predictor and web tabs.
+
+### Backtest vs live (`btc15m replay`)
+Replays today's rules on the walk-forward out-of-sample history (models trained only on earlier
+windows; disagreement bands rebuilt each week from earlier weeks only): the trade signal in each
+mode, the paper strategies and the price-only taker scalps, with ask + 0.5c slippage and fees. Next
+to each it shows the live result since the upgrade. Runs automatically after `btc15m train` and in
+the daily cycle; written to reports/performance.md and the dashboard's **Backtest vs live** card.
+Order-flow checks, maker fills and perp/Polymarket inputs cannot be replayed (no 1-minute history),
+so those strategies appear under "live only".

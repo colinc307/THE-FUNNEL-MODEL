@@ -71,7 +71,19 @@ def cmd_train(args, s: Settings) -> None:
     from . import scalp
     scalp.report(scalp.load_oos(args.reports), f"{args.reports}/scalp_report.md")
     print(open(f"{args.reports}/phase2_report.md", encoding="utf-8").read())
+    try:   # would today's rules have made money on the history? (btc15m/replay.py)
+        from . import replay
+        replay.run(db.connect(s.db_path), s, args.reports)
+        print(open(f"{args.reports}/performance.md", encoding="utf-8").read())
+    except Exception as e:  # noqa: BLE001
+        print(f"(replay skipped: {e})")
     print(f"champion: {meta['champion']}  (models saved to {args.models}/models.pkl)")
+
+
+def cmd_replay(args, s: Settings) -> None:
+    from . import db, replay
+    replay.run(db.connect(s.db_path), s, args.reports)
+    print(open(f"{args.reports}/performance.md", encoding="utf-8").read())
 
 
 def cmd_predict(args, s: Settings) -> None:
@@ -165,6 +177,12 @@ def daily_cycle(args, s: Settings) -> None:
     log.info("daily: model-blend weights %s (%s)",
              ", ".join(f"{m} {v:.2f}" for m, v in w["weights"].items()), w["basis"])
     scalp.report(scalp.load_oos(args.reports), f"{args.reports}/scalp_report.md")
+    try:   # backtest of today's rules + live results since the upgrade (reports/performance.md)
+        from . import replay
+        replay.run(conn, s, args.reports)
+        log.info("daily: performance report written (reports/performance.md)")
+    except Exception:  # noqa: BLE001
+        log.exception("daily: replay failed")
     try:
         from . import lag
         r = lag.report(conn, args.reports)
@@ -286,7 +304,8 @@ def main(argv: list[str] | None = None) -> None:
                       ("review", "score live predictions and list weaknesses"),
                       ("improve", "retrain + review + log what changed (run periodically)"),
                       ("scalp", "backtest buy-in-a-band / sell-at-take-profit scalps (after train)"),
-                      ("lag", "how many seconds Kalshi takes to reprice after BTC moves")):
+                      ("lag", "how many seconds Kalshi takes to reprice after BTC moves"),
+                      ("replay", "backtest today's signals/strategies on history + live results since the upgrade")):
         sp = sub.add_parser(name, help=hlp)
         sp.add_argument("--models", default=str(ROOT / "data" / "models"))
         sp.add_argument("--reports", default=str(ROOT / "reports"))
@@ -311,7 +330,7 @@ def main(argv: list[str] | None = None) -> None:
     if args.db:
         s.db_path = args.db
     {"record": cmd_record, "status": cmd_status, "backfill": cmd_backfill,
-     "train": cmd_train, "scalp": cmd_scalp, "lag": cmd_lag, "daily": cmd_daily, "predict": cmd_predict, "review": cmd_review, "web": cmd_web, "serve": cmd_serve, "improve": cmd_improve}[args.cmd](args, s)
+     "train": cmd_train, "scalp": cmd_scalp, "lag": cmd_lag, "replay": cmd_replay, "daily": cmd_daily, "predict": cmd_predict, "review": cmd_review, "web": cmd_web, "serve": cmd_serve, "improve": cmd_improve}[args.cmd](args, s)
 
 
 if __name__ == "__main__":
