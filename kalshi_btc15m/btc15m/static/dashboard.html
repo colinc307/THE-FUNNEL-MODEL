@@ -183,6 +183,17 @@ footer{color:var(--faint);font-size:12px;text-align:center;padding:0 20px 30px}
       <div class="k muted" style="font-size:11px;letter-spacing:.08em">INITIAL CALL</div>
       <div class="big" id="icDir">--</div>
       <div class="sub" id="icSub">waiting for the first prediction of this window</div>
+      <div style="display:flex;align-items:center;gap:10px;margin-top:10px">
+        <span class="muted" style="font-size:11px;white-space:nowrap">Confidence</span>
+        <div style="flex:1;height:16px;border-radius:8px;background:var(--grid);position:relative;overflow:hidden" aria-label="initial call confidence">
+          <div id="icConfFill" style="position:absolute;left:0;top:0;bottom:0;width:0;border-radius:8px;background:var(--wait);transition:width .4s"></div>
+          <div style="position:absolute;top:0;bottom:0;left:10%;width:1px;background:rgba(255,255,255,.25)"></div>
+          <div style="position:absolute;top:0;bottom:0;left:20%;width:1px;background:rgba(255,255,255,.25)"></div>
+          <div style="position:absolute;top:0;bottom:0;left:40%;width:1px;background:rgba(255,255,255,.25)"></div>
+        </div>
+        <span id="icConfPct" style="font-family:var(--mono);font-size:22px;font-weight:800;min-width:56px;text-align:right">--</span>
+      </div>
+      <div style="display:flex;justify-content:space-between;font-size:10px;color:var(--faint);margin:2px 66px 0 74px"><span>50%</span><span>55 · 60 · 70 = low · med · high</span><span>100%</span></div>
     </div>
     <div class="row" style="margin-top:10px"><span>Now</span><span class="num" id="icNow">--</span></div>
     <div class="meter" style="margin:8px 0 4px;height:10px;border-radius:5px;background:var(--grid);position:relative;overflow:hidden">
@@ -624,8 +635,12 @@ function renderCall(){
   if(i){
     $('icDir').textContent=fmt(i.dir); $('icDir').className='big '+(i.dir==='UP'?'up':'down');
     $('icBox').className='signal '+(i.dir==='UP'?'buyyes':'buyno');
-    $('icSub').textContent=`${pct(i.conf,0)} confidence · ${i.rating} · made ${t(i.ts)}${i.late?' (window already under way when the predictor started)':''}`;
+    const rc={HIGH:C.up,MEDIUM:C.blue,LOW:C.wait,'COIN FLIP':C.faint}[i.rating]||C.faint;
+    $('icConfFill').style.width=Math.max(2,(i.conf-0.5)*200).toFixed(1)+'%'; $('icConfFill').style.background=rc;
+    $('icConfPct').textContent=pct(i.conf,0); $('icConfPct').style.color=rc;
+    $('icSub').textContent=`${i.rating} confidence · made ${t(i.ts)}${i.late?' (window already under way when the predictor started)':''}`;
   } else { $('icDir').textContent='--'; $('icDir').className='big wait'; $('icBox').className='signal';
+    $('icConfFill').style.width='0'; $('icConfPct').textContent='--';
     $('icSub').textContent='waiting for the first prediction of this window'; }
   if(c){
     const d=i?Math.round((c.conf-(c.dir===i.dir?i.conf:1-i.conf))*100):0;
