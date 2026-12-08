@@ -33,7 +33,7 @@ class Settings:
     book_levels_stored: int = 10          # top-N levels per side kept in each snapshot
 
     # Recorder timing
-    snapshot_interval_s: float = 5.0      # Kalshi market snapshot cadence
+    snapshot_interval_s: float = 2.0      # Kalshi market snapshot cadence (REST; 1 s with the websocket)
     spot_interval_s: float = 1.0          # exchange spot sampling cadence
     settle_poll_s: float = 5.0            # how often to poll closed markets for results
 
@@ -42,6 +42,25 @@ class Settings:
     rest_fallback_after_s: float = 3.0    # use REST polling when WS has been quiet this long
     reconnect_min_s: float = 1.0
     reconnect_max_s: float = 60.0
+
+    # Extra live inputs (all public / read-only). Perps lead spot; NEVER used for the settlement proxy.
+    perp_sources: tuple[str, ...] = ("hyperliquid", "okx")   # Binance/Bybit block US users
+    dvol_poll_s: float = 60.0             # Deribit implied-vol index
+    poly_poll_s: float = 5.0              # Polymarket 15-min BTC Up/Down price
+    kalshi_trades_poll_s: float = 2.0     # public trades on the active market (maker-fill sim)
+    # Optional read-only Kalshi websocket (faster book). Needs an API key from your Kalshi
+    # account in .env; only market-data channels are ever subscribed. Leave blank to use REST.
+    kalshi_key_id: str = ""
+    kalshi_key_path: str = ""             # path to the private key .pem (never commit it)
+    kalshi_ws_url: str = "wss://external-api-ws.kalshi.com/trade-api/ws/v2"
+
+    # Paper fills: walk the recorded book for size, then pay this much extra per contract per
+    # taker leg for quotes moving between our snapshot and the fill
+    paper_slippage: float = 0.005
+    # Every strategy needs expected profit of at least this much per contract AFTER fees
+    min_edge_after_fees: float = 0.01
+    maker_order_secs: float = 60          # unfilled simulated resting orders are cancelled after this
+    scalp_auto_pause: bool = True         # stop a scalp strategy after 200+ trades if its whole 95% CI is < 0
 
     # Settlement approximation (Kalshi averages 60 one-second BRTI prints before close)
     settle_avg_window_s: int = 60
@@ -64,7 +83,7 @@ class Settings:
     signal_max_secs_left: float = 840
     signal_max_spread: float = 0.04
     signal_max_disagreement: float = 0.05
-    signal_confirmations: int = 3         # consecutive snapshots agreeing before signalling
+    signal_confirmations: int = 5         # consecutive snapshots agreeing (~10 s at 2 s snapshots)
     signal_require_proven_edge: bool = True   # model must beat the market out-of-sample
 
     # TradingView chart on the Streamlit dashboard (env BTC15M_TV_SYMBOL etc., or the .env file)

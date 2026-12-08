@@ -98,9 +98,16 @@ def evaluate(pred: dict, s: Settings, champion: str, n_total_feeds: int,
     checks.append(Check("Price action (zones)", pa_ok, pa_detail, gate=model_mode))
     checks.append(Check("Price worth paying", _ok(ask) and ask <= s.signal_max_price,
                         f"{side} ask {ask * 100:.1f}c (max {s.signal_max_price * 100:.0f}c)" if _ok(ask) else "no quote"))
-    checks.append(Check("Edge after fees", _ok(edge) and edge >= s.signal_min_edge,
-                        f"{edge * 100:+.1f}c per contract" + (f" (need +{s.signal_min_edge * 100:.0f}c)" if edge_mode or model_mode else "")
-                        if _ok(edge) else "no quote", gate=edge_mode or model_mode))
+    # every mode: expected profit after the taker fee must clear the global floor (fee gate)
+    need = max(s.signal_min_edge if (edge_mode or model_mode) else 0.0, s.min_edge_after_fees)
+    checks.append(Check("Edge after fees", _ok(edge) and edge >= need,
+                        f"{edge * 100:+.1f}c per contract (need +{need * 100:.0f}c)" if _ok(edge) else "no quote"))
+    band, bok = pred.get("disagree_band"), pred.get("disagree_ok")
+    checks.append(Check("Disagreement band proven", bool(bok),
+                        "model agrees with the price (under 3 pts apart)" if not band else
+                        f"band {band}: " + ("has made money out-of-sample" if bok else
+                                            "not proven profitable yet (see reports/gate_report.md)"),
+                        gate=edge_mode or model_mode))
     b1 = pred.get("buyers_1m")
     if _ok(b1) and side:
         against = (side == "YES" and b1 < 0.40) or (side == "NO" and b1 > 0.60)

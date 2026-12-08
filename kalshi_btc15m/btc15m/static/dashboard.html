@@ -207,6 +207,23 @@ footer{color:var(--faint);font-size:12px;text-align:center;padding:0 20px 30px}
     <div class="note">Call = market-free model blend P(UP) (not the Kalshi price). Confidence = how far it leans from 50%: HIGH ≥ 70%, MEDIUM ≥ 60%, LOW ≥ 55%, else COIN FLIP. The initial call is the first prediction with 13+ min left and never changes; "Now" moves every 5 s. Paper only.</div>
   </section>
 
+  <!-- EDGE CHECKS & INPUTS -->
+  <section class="card c4" aria-labelledby="h-edge">
+    <h2 id="h-edge">Edge checks &amp; inputs <small>new data sources · is any of it helping?</small></h2>
+    <div class="row"><span>Disagreement band now</span><span class="num" id="edBand">--</span></div>
+    <div class="row"><span>Perp futures (leads spot)</span><span class="num" id="edPerp">--</span></div>
+    <div class="row"><span>Implied vol (Deribit DVOL)</span><span class="num" id="edIv">--</span></div>
+    <div class="row"><span>Polymarket vs Kalshi</span><span class="num" id="edPoly">--</span></div>
+    <div class="row"><span>Next scheduled event</span><span class="num" id="edEvent">--</span></div>
+    <div class="row"><span>Kalshi data</span><span class="num" id="edData">--</span></div>
+    <div class="row"><span>Kalshi repricing lag</span><span class="num" id="edLag">--</span></div>
+    <div class="note" style="margin-top:8px"><b>Feature gate</b> (walk-forward, does the group lower log loss vs the Kalshi-price model?)</div>
+    <div id="edGate" class="note"></div>
+    <div class="note" style="margin-top:6px"><b>Disagreement bands</b> (model vs price, buy the model's side at the ask, hold, after fees)</div>
+    <div id="edBands" class="note"></div>
+    <div class="note">New inputs only reach the live models after <code>btc15m train</code> proves they help. Details: reports/gate_report.md and reports/lag_report.md.</div>
+  </section>
+
   <!-- GRADED SETUP -->
   <section class="card c4" aria-labelledby="h-setup">
     <h2 id="h-setup">Graded setup <small>A strongest · B · C weaker but likely</small></h2>
@@ -334,14 +351,14 @@ footer{color:var(--faint);font-size:12px;text-align:center;padding:0 20px 30px}
 
   <!-- PAPER -->
   <section class="card c6" aria-labelledby="h-paper">
-    <h2 id="h-paper">Paper trading <small>simulated fills at the ask, after fees</small></h2>
+    <h2 id="h-paper">Paper trading <small>fills walk the recorded book + slippage, after fees</small></h2>
     <table><thead><tr><th>Strategy</th><th class="r">Trades</th><th class="r">Settled</th><th class="r">Win rate</th><th class="r">P&amp;L</th></tr></thead>
       <tbody id="paper"></tbody></table>
     <div class="note">“signal” trades only when the dashboard says BUY. Small samples mean nothing: wait for hundreds of trades.</div>
-    <h2 style="margin-top:14px">Scalps <small>buy in a band, sell at the bid at the take-profit, fee on both legs</small></h2>
-    <table><thead><tr><th>Strategy</th><th class="r">Trades</th><th class="r">Wins</th><th class="r">Losses</th><th class="r">Win rate</th><th class="r">Hit TP</th><th class="r">P&amp;L</th></tr></thead>
+    <h2 style="margin-top:14px">Scalps <small>book-walk fills + slippage, fee on both taker legs; maker = resting bid, no fee</small></h2>
+    <table><thead><tr><th>Strategy</th><th class="r">Trades</th><th class="r">W / L</th><th class="r">Win rate</th><th class="r">¢/contract [95% CI]</th><th class="r">P&amp;L</th><th>Status</th></tr></thead>
       <tbody id="scalps"></tbody></table>
-    <div class="note">Backtest: <code>btc15m scalp</code>.</div>
+    <div class="note">Every entry needs expected profit ≥ 1¢ per contract after fees. PROVEN = 100+ trades with the whole interval above +1¢; LOSING = whole interval below 0 (after 200 trades it stops trading). Maker rows show how often a resting bid actually filled. Backtest: <code>btc15m scalp</code>.</div>
   </section>
 
   <!-- ACCURACY OVER TIME -->
@@ -471,6 +488,7 @@ function render(){
           : `<li class="muted" title="shown for information; does not block a BUY"><span class="ic">i</span><span>${esc(c.name)}</span><span class="d">${esc(c.detail)}</span></li>`)).join('');
 
   renderCall();
+  renderEdge();
 
   // graded setup
   const GS=S.setup||{}, gdir=GS.direction, gg=GS.grade;
@@ -501,7 +519,9 @@ function render(){
   const W=SC.watch||null;
   $('scWatch').innerHTML = !W ? '<div class="muted">waiting for fresh data</div>' : ['YES','NO'].map(sd=>{const w=W[sd]; const sell=w.action==='SELL';
     return `<li><span class="ic ${sell?'down':'up'}">${sell?'⚠':'✓'}</span><span>Holding ${sd==='YES'?'▲ UP (YES)':'▼ DOWN (NO)'} · bid ${w.bid==null?'--':(w.bid*100).toFixed(0)+'¢'}</span><span class="d"><b class="${sell?'down':'up'}">${w.action}</b> · ${esc(w.why)}</span></li>`;}).join('');
-  $('scOpen').innerHTML = (SC.open||[]).length ? 'Open paper scalps: '+SC.open.map(o=>`${esc(o.strategy.replace(/^scalp_/,''))} ${o.side} @ ${(o.entry_price*100).toFixed(0)}¢ (best bid ${((o.peak||o.entry_price)*100).toFixed(0)}¢)`).join(' · ') : '';
+  $('scOpen').innerHTML = (SC.open||[]).length ? 'Open paper scalps: '+SC.open.map(o=>o.entry_ts==null
+      ? `${esc(o.strategy.replace(/^scalp_/,''))} resting bid ${o.side} @ ${(o.order_price*100).toFixed(0)}¢ (waiting for a fill)`
+      : `${esc(o.strategy.replace(/^scalp_/,''))} ${o.side} @ ${(o.entry_price*100).toFixed(0)}¢ (best bid ${((o.peak||o.entry_price)*100).toFixed(0)}¢)`).join(' · ') : '';
   $('scChecks').innerHTML = (SC.checks||[]).map(c=>`<li><span class="ic ${c.ok?'up':'down'}">${c.ok?'✓':'✗'}</span><span>${esc(c.name)}</span><span class="d">${esc(c.detail)}</span></li>`).join('');
 
   // pressure
@@ -552,9 +572,12 @@ function render(){
      <td>${r.signal?`BUY ${r.signal} <span class="${r.signal_won?'up':'down'}">${r.signal_won?'won':'lost'}</span>`:'<span class="muted">waited</span>'}</td></tr>`).join('') || '<tr><td colspan="6" class="muted">none yet</td></tr>';
   $('paper').innerHTML = ((rec.paper)||[]).map(r=>`<tr><td>${esc(r.strategy)}</td><td class="r num">${r.trades}</td><td class="r num">${r.settled}</td><td class="r num">${r.win_rate==null?'--':pct(r.win_rate,0)}</td>
      <td class="r num ${r.pnl>0?'up':r.pnl<0?'down':''}">${r.pnl==null?'--':(r.pnl>=0?'+':'-')+fmtUsd(Math.abs(r.pnl))}</td></tr>`).join('') || '<tr><td colspan="5" class="muted">no paper trades yet</td></tr>';
-  $('scalps').innerHTML = ((rec.scalps)||[]).map(r=>`<tr><td>${esc(r.strategy.replace(/^scalp_/,''))}</td><td class="r num">${r.trades}</td><td class="r num up">${r.wins||0}</td><td class="r num down">${r.losses||0}</td>
-     <td class="r num">${r.win_rate==null?'--':pct(r.win_rate,0)}</td><td class="r num">${r.tp_rate==null?'--':pct(r.tp_rate,0)}</td>
-     <td class="r num ${r.pnl>0?'up':r.pnl<0?'down':''}">${r.pnl==null?'--':(r.pnl>=0?'+':'-')+fmtUsd(Math.abs(r.pnl))}</td></tr>`).join('') || '<tr><td colspan="7" class="muted">no scalps yet</td></tr>';
+  const sgn=v=>v==null?'--':(v>=0?'+':'')+v.toFixed(1);
+  $('scalps').innerHTML = ((rec.scalps)||[]).map(r=>`<tr><td>${esc(r.strategy.replace(/^scalp_/,''))}${r.fill_rate!=null?` <span class="muted">(fills ${pct(r.fill_rate,0)})</span>`:''}</td><td class="r num">${r.trades}</td><td class="r num"><span class="up">${r.wins||0}</span> / <span class="down">${r.losses||0}</span></td>
+     <td class="r num">${r.win_rate==null?'--':pct(r.win_rate,0)}</td>
+     <td class="r num ${r.avg_c>0?'up':r.avg_c<0?'down':''}">${sgn(r.avg_c)}${r.lo_c!=null?` <span class="muted">[${sgn(r.lo_c)}, ${sgn(r.hi_c)}]</span>`:''}</td>
+     <td class="r num ${r.pnl>0?'up':r.pnl<0?'down':''}">${r.pnl==null?'--':(r.pnl>=0?'+':'-')+fmtUsd(Math.abs(r.pnl))}</td>
+     <td><span class="pill ${r.status==='PROVEN'?'ok':r.status==='LOSING'?'bad':''}">${r.status||'TESTING'}</span></td></tr>`).join('') || '<tr><td colspan="7" class="muted">no scalps yet</td></tr>';
 
   // accuracy over time
   const SB = S.scoreboard||{};
@@ -629,6 +652,31 @@ function niceTicks(lo,hi,n){ const span=hi-lo, step0=span/n, mag=Math.pow(10,Mat
 
 const P = {L:70, R:14, T:10};
 const PALETTE=['#3b82f6','#0aac23','#eb6263','#fbb315','#a78bfa','#22d3ee','#f472b6','#94a3b8'];
+function renderEdge(){
+  const E=S.edge||{}, n=E.now||{}, f=(v,d=1)=>v==null?'--':(v>=0?'+':'')+v.toFixed(d);
+  const ago=a=>a==null?'':a<90?`${a.toFixed(0)}s ago`:`${(a/60).toFixed(0)} min ago`;
+  $('edBand').innerHTML = !n.disagree_band ? '<span class="muted">model ≈ price (under 3 pts)</span>'
+    : `${esc(n.disagree_band)} · ${n.disagree_ok?'<span class="up">proven</span>':'<span class="wait">not proven</span>'}`;
+  const P=E.perp;
+  $('edPerp').innerHTML = !P ? '<span class="muted">not recording yet (restart the recorder)</span>' : P.age>15 ? `<span class="down">stale (${ago(P.age)})</span>`
+    : `${esc(P.source)} basis ${f(n.perp_basis)} bps · lead ${f(n.perp_lead,2)}σ · flow ${n.perp_flow60==null?'--':pct((1+n.perp_flow60)/2,0)} buy`+(P.funding!=null?` · funding ${(P.funding*100).toFixed(4)}%/h`:'');
+  const D=E.dvol;
+  $('edIv').innerHTML = !D ? '<span class="muted">no data yet</span>' : `${D.value.toFixed(1)}%`+(n.iv_ratio!=null?` · realised/implied ${Math.exp(n.iv_ratio).toFixed(2)}×`:'')+(D.age>900?` <span class="down">(${ago(D.age)})</span>`:'');
+  const PM=E.poly;
+  $('edPoly').innerHTML = !PM || PM.age>60 ? '<span class="muted">no quote for this window</span>' : `Poly UP ${pct(PM.p_up,0)} vs Kalshi ${n.p_market==null?'--':pct(n.p_market,0)}`+(n.poly_gap!=null?` · gap ${f(n.poly_gap*100,0)} pts`:'');
+  const NE=E.next_event;
+  $('edEvent').innerHTML = !NE ? '<span class="muted">none on the calendar</span>' : `${esc(NE.name)} in ${((NE.ts-S.now)/3600).toFixed(1)} h`+(E.us_session?' · US stocks open':'');
+  $('edData').innerHTML = `${E.stream?'websocket':'REST'} · snapshot every ${E.snap_every==null?'--':E.snap_every.toFixed(1)+'s'} · ${E.kalshi_trades_15m||0} Kalshi trades / 15 min`;
+  const LG=E.lag;
+  $('edLag').innerHTML = !LG || !LG.events ? '<span class="muted">run <code>btc15m lag</code> after a few hours</span>'
+    : `half repriced by ${LG.half_s==null?'--':LG.half_s+' s'} · ${pct(LG.catch_up[0],0)} at 0 s, ${pct(LG.catch_up[10],0)} at 10 s (${LG.events} moves)`;
+  const G=E.gate||{};
+  $('edGate').innerHTML = Object.keys(G).length ? Object.entries(G).map(([g,r])=>`<span class="pill ${r.status==='accepted'?'ok':r.status==='rejected'?'bad':''}">${esc(g)}: ${esc(({accepted:'helping, in use',rejected:'no gain'})[r.status]||r.status)}${r.status==='collecting'?` ${r.windows||0}/${r.need||300}`:''}</span>`).join(' ')
+    : 'runs at the next <code>btc15m train</code>';
+  const B=E.bands||{}, keys=Object.keys(B).sort();
+  $('edBands').innerHTML = keys.length ? keys.map(k=>{const b=B[k]; return `<span class="pill ${b.proven?'ok':b.hi_c<0?'bad':''}" title="${b.n} trades, win ${pct(b.win_rate,0)}, 95% CI [${b.lo_c}, ${b.hi_c}]¢">${esc(k)}: ${b.avg_c>=0?'+':''}${b.avg_c}¢</span>`}).join(' ')
+    : 'runs at the next <code>btc15m train</code>';
+}
 function renderCall(){
   const K=S.call||{}, i=K.initial, c=K.current, fmt=d=>d==='UP'?'▲ UP':'▼ DOWN';
   const t=ts=>new Date(ts*1000).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:false});

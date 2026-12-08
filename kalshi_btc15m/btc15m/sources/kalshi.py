@@ -84,6 +84,12 @@ class KalshiPublic:
         params = {"depth": depth} if depth else None
         return (await self._get(f"/markets/{ticker}/orderbook", params=params)).get("orderbook_fp", {})
 
+    async def trades(self, ticker: str, min_ts: int | None = None, limit: int = 200) -> dict:
+        """Public trade prints (price, size, taker side) on one market."""
+        return await self._get("/markets/trades", params={k: v for k, v in
+                                                          {"ticker": ticker, "min_ts": min_ts, "limit": limit}.items()
+                                                          if v is not None})
+
     async def historical_markets(self, **params) -> tuple[list[dict], str]:
         """Markets settled before the historical cutoff (see /historical/cutoff)."""
         d = await self._get("/historical/markets", params={k: v for k, v in params.items() if v is not None})

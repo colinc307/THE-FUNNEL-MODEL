@@ -139,6 +139,12 @@ def cmd_improve(args, s: Settings) -> None:
     print("\n".join(lines))
 
 
+def cmd_lag(args, s: Settings) -> None:
+    from . import db, lag
+    r = lag.report(db.connect(s.db_path), args.reports)
+    print(open(f"{args.reports}/lag_report.md", encoding="utf-8").read())
+
+
 def daily_cycle(args, s: Settings) -> None:
     """Collect every candle since the last run, then retrain and re-score (one cycle)."""
     import logging
@@ -159,6 +165,13 @@ def daily_cycle(args, s: Settings) -> None:
     log.info("daily: model-blend weights %s (%s)",
              ", ".join(f"{m} {v:.2f}" for m, v in w["weights"].items()), w["basis"])
     scalp.report(scalp.load_oos(args.reports), f"{args.reports}/scalp_report.md")
+    try:
+        from . import lag
+        r = lag.report(conn, args.reports)
+        log.info("daily: Kalshi repricing lag: half of a move matched by %s s (%s events)",
+                 r.get("half_s"), r.get("events"))
+    except Exception:  # noqa: BLE001
+        log.exception("daily: lag report failed")
     log.info("daily: done; the predictor picks up the new models automatically")
 
 
@@ -266,13 +279,14 @@ def main(argv: list[str] | None = None) -> None:
     sub.add_parser("status", help="summarise what has been recorded")
     b = sub.add_parser("backfill", help="download settled markets + 1-min candles")
     b.add_argument("--days", type=float, default=60)
-    b.add_argument("--what", choices=["all", "kalshi", "spot"], default="all")
+    b.add_argument("--what", choices=["all", "kalshi", "spot", "dvol"], default="all")
     from .config import ROOT
     for name, hlp in (("train", "walk-forward evaluation + fit models (Phase 2)"),
                       ("predict", "live predictions with confidence + order flow (paper only)"),
                       ("review", "score live predictions and list weaknesses"),
                       ("improve", "retrain + review + log what changed (run periodically)"),
-                      ("scalp", "backtest buy-in-a-band / sell-at-take-profit scalps (after train)")):
+                      ("scalp", "backtest buy-in-a-band / sell-at-take-profit scalps (after train)"),
+                      ("lag", "how many seconds Kalshi takes to reprice after BTC moves")):
         sp = sub.add_parser(name, help=hlp)
         sp.add_argument("--models", default=str(ROOT / "data" / "models"))
         sp.add_argument("--reports", default=str(ROOT / "reports"))
@@ -297,7 +311,7 @@ def main(argv: list[str] | None = None) -> None:
     if args.db:
         s.db_path = args.db
     {"record": cmd_record, "status": cmd_status, "backfill": cmd_backfill,
-     "train": cmd_train, "scalp": cmd_scalp, "daily": cmd_daily, "predict": cmd_predict, "review": cmd_review, "web": cmd_web, "serve": cmd_serve, "improve": cmd_improve}[args.cmd](args, s)
+     "train": cmd_train, "scalp": cmd_scalp, "lag": cmd_lag, "daily": cmd_daily, "predict": cmd_predict, "review": cmd_review, "web": cmd_web, "serve": cmd_serve, "improve": cmd_improve}[args.cmd](args, s)
 
 
 if __name__ == "__main__":

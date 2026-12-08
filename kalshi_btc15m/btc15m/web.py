@@ -80,6 +80,9 @@ class StateBuilder:
     def __init__(self, s: Settings, models_dir: str):
         self.s = s
         self.models_dir = models_dir
+        import os
+        from .config import ROOT
+        self.reports_dir = os.environ.get("BTC15M_REPORTS_DIR") or str(ROOT / "reports")
         self.conn = db.connect(s.db_path)
         from .paper import PAPER_SCHEMA
         self.conn.executescript(PAPER_SCHEMA)
@@ -105,6 +108,8 @@ class StateBuilder:
                 "oos": [{k: _num(r.get(k)) if k != "model" else r["model"]
                          for k in ("model", "n_windows", "brier", "logloss", "ll_diff", "ll_lo", "ll_hi")}
                         for r in m.get("oos_scores", [])],
+                "feature_gate": {g: {k: (_num(v) if isinstance(v, float) else v) for k, v in r.items()}
+                                 for g, r in (m.get("feature_gate") or {}).items()},
             }
             self._meta_mtime = mt
         return self._meta
@@ -227,6 +232,49 @@ class StateBuilder:
         }
         self._slow_ts = now
         return self._slow
+
+    # ----- extra inputs and edge checks (perp, implied vol, events, Polymarket, lag, gate) -----
+    def edge_inputs(self, now: float, pred: dict | None, market: dict | None) -> dict:
+        out: dict = {}
+        q = lambda sql, *a: self.conn.execute(sql, a).fetchone()
+        try:
+            r = q("SELECT ts, source, mid, funding, open_interest FROM perp_ticks WHERE mid IS NOT NULL "
+                  "ORDER BY ts DESC LIMIT 1")
+            out["perp"] = None if r is None else {"source": r["source"], "age": now - r["ts"], "mid": r["mid"],
+                                                  "funding": r["funding"], "oi": r["open_interest"]}
+            r = q("SELECT ts, value FROM dvol ORDER BY ts DESC LIMIT 1")
+            out["dvol"] = None if r is None else {"value": r["value"], "age": now - r["ts"]}
+            r = q("SELECT ts, p_up FROM poly_quotes ORDER BY ts DESC LIMIT 1")
+            out["poly"] = None if r is None else {"p_up": r["p_up"], "age": now - r["ts"]}
+            r = q("SELECT COUNT(*) n, MAX(ts) - MIN(ts) span FROM market_snapshots WHERE ts > ?", now - 60)
+            out["snap_every"] = (r["span"] / (r["n"] - 1)) if r and r["n"] and r["n"] > 1 else None
+            r = q("SELECT COUNT(*) n FROM kalshi_trades WHERE ts > ?", now - 900)
+            out["kalshi_trades_15m"] = r["n"] if r else 0
+        except Exception:  # noqa: BLE001 - tables appear with the new recorder
+            log.debug("edge inputs query failed", exc_info=True)
+        try:
+            from .inputs import event_features, load_events
+            ev = load_events(Path(self.s.db_path).parent / "events.csv")
+            nxt = ev[ev["ts"] > now].head(1)
+            out["next_event"] = None if nxt.empty else {"name": nxt.iloc[0]["name"], "ts": float(nxt.iloc[0]["ts"]),
+                                                        "importance": int(nxt.iloc[0]["importance"])}
+            out["us_session"] = bool(event_features([now], [now], ev)["us_session"].iloc[0])
+        except Exception:  # noqa: BLE001
+            log.debug("events failed", exc_info=True)
+        p = pred or {}
+        out["now"] = {k: p.get(k) for k in ("perp_basis", "perp_lead", "perp_flow60", "perp_book_imb", "iv_ratio",
+                                           "p_poly", "poly_gap", "disagree_band", "disagree_ok", "p_lgbm_nomkt",
+                                           "p_market")}
+        try:
+            lp = Path(self.reports_dir) / "lag.json"
+            out["lag"] = json.loads(lp.read_text(encoding="utf-8")) if lp.exists() else None
+        except (OSError, ValueError):
+            out["lag"] = None
+        from .gate import load_bands
+        out["bands"] = load_bands(self.models_dir)
+        out["gate"] = (self.meta() or {}).get("feature_gate") or {}
+        out["stream"] = bool(self.s.kalshi_key_id and self.s.kalshi_key_path)
+        return out
 
     # ----- the round's initial UP/DOWN call and how confidence moves -----
     def call_now(self, market: dict | None) -> dict:
@@ -458,7 +506,7 @@ class StateBuilder:
                 scalp["watch"] = watch
                 scalp["regime"] = _regime(pred)
                 scalp["open"] = [dict(r) for r in self.conn.execute(
-                    "SELECT strategy, side, entry_price, qty, peak FROM paper_scalps "
+                    "SELECT strategy, side, entry_price, qty, peak, entry_ts, order_price, maker FROM paper_scalps "
                     "WHERE ticker=? AND exit_ts IS NULL", (pred["ticker"],))]
         except Exception:  # noqa: BLE001
             log.exception("scalp card failed")
@@ -481,7 +529,8 @@ class StateBuilder:
         return {
             "now": now, "paper_only": True, "market": market, "spot": spot, "feeds": self.feeds(now),
             "pressure": self.pressure(now, spot["price"] if spot else None), "tape": self.tape(now), "prediction": pred, "models": models, "lean": lean,
-            "signal": signal, "scalp": scalp, "setup": setup, "call": self.call_now(market), "tail": tail, "flow_tail": flow_tail,
+            "signal": signal, "scalp": scalp, "setup": setup, "call": self.call_now(market),
+            "edge": self.edge_inputs(now, pred, market), "tail": tail, "flow_tail": flow_tail,
             "rules": {k: v for k, v in self.s.__dict__.items() if k.startswith("signal_")},
             **slow,
         }

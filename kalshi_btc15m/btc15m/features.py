@@ -17,7 +17,7 @@ import sqlite3
 import numpy as np
 import pandas as pd
 
-from . import confluence, zones
+from . import confluence, inputs, zones
 
 LN2 = math.log(2)
 VOL_FLOOR = 2e-6  # per-second log-vol floor (~0.03%/min) to avoid divide-by-zero in dead tape
@@ -199,6 +199,7 @@ def finish_features(df: pd.DataFrame) -> pd.DataFrame:
     eps = 1e-4
     d["logit_mid"] = np.log(d["mid"].clip(eps, 1 - eps) / (1 - d["mid"].clip(eps, 1 - eps)))
     d["logit_base"] = np.log(d["p_base"].clip(eps, 1 - eps) / (1 - d["p_base"].clip(eps, 1 - eps)))
+    d = inputs.derive(d)   # perp / implied vol / events / Polymarket (btc15m/inputs.py)
     return zones.add_features(d)
 
 
@@ -222,6 +223,7 @@ def backfill_rows(conn: sqlite3.Connection) -> pd.DataFrame:
     rows["y"] = (rows["result"] == "yes").astype(int)
     rows["obs_avg"] = np.nan  # 1-min data never lands inside the final averaging minute
     rows["source"] = "backfill"
+    rows = inputs.attach(conn, rows, live=False)
     return finish_features(rows)
 
 
@@ -250,6 +252,7 @@ def live_rows(conn: sqlite3.Connection, since: float | None = None, settled_only
     rows = confluence.attach(rows, spot4)
     rows["y"] = np.where(rows["result"].isna(), np.nan, (rows["result"] == "yes").astype(float))
     rows["source"] = "live"
+    rows = inputs.attach(conn, rows, live=True)
     return finish_features(rows)
 
 

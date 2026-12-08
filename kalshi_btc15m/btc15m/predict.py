@@ -100,9 +100,12 @@ class Predictor:
         self.bundle_mtime = 0.0
         self.last_snapshot_ts = 0.0
         from .paper import PaperBook
-        self.paper = PaperBook(self.conn, fee_coef=s.taker_fee_coef)
+        self.paper = PaperBook(self.conn, fee_coef=s.taker_fee_coef, slippage=s.paper_slippage,
+                               min_edge=s.min_edge_after_fees)
         from .scalp import ScalpBook
-        self.scalps = ScalpBook(self.conn, fee_coef=s.taker_fee_coef)
+        self.scalps = ScalpBook(self.conn, fee_coef=s.taker_fee_coef, slippage=s.paper_slippage,
+                                min_edge=s.min_edge_after_fees, maker_secs=s.maker_order_secs,
+                                auto_pause=s.scalp_auto_pause, models_dir=models_dir)
         from .scalp_model import LiveScalpModel
         self.scalp_model = LiveScalpModel(models_dir)
         self.recent_candidates: dict[str, list] = {}
@@ -193,8 +196,21 @@ class Predictor:
                                          "lt_dir", "st_dir", "z60", "z3",
                                          "zmom1", "clv3", "spot", "strike", "res_level", "sup_level", "res_touches",
                                          "sup_touches", "z_res", "z_sup", "brk_up_level",
-                                         "brk_dn_level", "brk_up_ago", "brk_dn_ago")},
+                                         "brk_dn_level", "brk_up_ago", "brk_dn_ago",
+                                         "perp_basis", "perp_lead", "perp_zmom1", "perp_flow60", "perp_book_imb",
+                                         "iv_ratio", "z_iv", "mins_to_event", "p_poly", "poly_gap")},
+            "event_name": x.get("event_name") if isinstance(x.get("event_name"), str) else None,
         }
+        try:   # which disagreement band are we in, and has that band made money? (btc15m/gate.py)
+            from .gate import band_of, load_bands
+            pn = out.get("p_lgbm_nomkt")
+            band = band_of(None if pn is None or p_market is None else pn - p_market, out["secs_left"])
+            if getattr(self, "_bands_ts", 0) < time.time() - 300:
+                self._bands, self._bands_ts = load_bands(self.models_dir), time.time()
+            out["disagree_band"] = band
+            out["disagree_ok"] = (1.0 if (self._bands.get(band) or {}).get("proven") else 0.0) if band else None
+        except Exception:  # noqa: BLE001
+            log.exception("disagreement band failed")
         from .stats import blend
         out["p_model"] = blend(out, self._weights())
         if out["p_model"] is None:
@@ -227,7 +243,7 @@ class Predictor:
         cols = list(out)
         self.conn.execute(f"INSERT INTO predictions ({','.join(cols)}) VALUES ({','.join('?' * len(cols))})",
                           [out[c] for c in cols])
-        snap = dict(self.conn.execute("SELECT yes_bid_size, no_bid_size FROM market_snapshots "
+        snap = dict(self.conn.execute("SELECT yes_bid_size, no_bid_size, book_json FROM market_snapshots "
                                       "WHERE ts = ?", (float(x["ts"]),)).fetchone() or {})
         try:
             self.paper.on_prediction(out, snap)
@@ -256,13 +272,13 @@ class Predictor:
     async def run(self) -> None:
         log.info("btc15m predictor | db=%s | models=%s | PAPER ONLY", self.s.db_path, self.models_dir)
         while True:
-            now = time.time()
-            # snapshots land at ~x:x0.5 / x5.5; read ~1.5 s later
-            await asyncio.sleep(5 - ((now - 2.0) % 5))
+            # predict on every new snapshot (every 1-2 s); step() returns None when nothing is new
+            await asyncio.sleep(0.5)
             try:
                 o = self.step()
-                if o:
+                if o and time.time() - getattr(self, "_printed", 0) >= 5:   # console line every ~5 s
                     self.print_line(o)
+                    self._printed = time.time()
             except Exception:  # noqa: BLE001
                 log.exception("prediction step failed")
 

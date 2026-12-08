@@ -9,27 +9,33 @@ from btc15m.signal import evaluate
 
 GOOD = {"p_champion": 0.80, "p_market": 0.79, "p_base": 0.81, "p_lr": 0.80, "p_lgbm_resid": 0.80,
         "yes_ask": 0.70, "no_ask": 0.31, "edge_yes": 0.09, "edge_no": -0.12, "n_feeds": 3,
-        "secs_left": 400, "ood": None, "grade": "A", "disagreement": 0.007, "buyers_1m": 0.6}
+        "secs_left": 400, "ood": None, "grade": "A", "disagreement": 0.007, "buyers_1m": 0.6,
+        "disagree_band": "6-10pt 5-10m", "disagree_ok": 1.0}
+Y4 = ["YES"] * 4
 
 
 def test_signal_fires_only_when_everything_passes():
     assert Settings().signal_mode == "edge"                                              # default
     e = Settings()
-    sig = evaluate(GOOD, e, "lgbm_resid", 3, ["YES", "YES"])
+    sig = evaluate(GOOD, e, "lgbm_resid", 3, Y4)
     assert sig["action"] == "BUY YES" and all(c["ok"] for c in sig["checks"] if c["gate"])
     # default edge mode: a negative edge or no proven model blocks the BUY
-    assert evaluate({**GOOD, "edge_yes": -0.02}, e, "lgbm_resid", 3, ["YES", "YES"])["action"] == "WAITING"
-    # confidence mode: no proven edge / negative edge are shown but do not block
+    assert evaluate({**GOOD, "edge_yes": -0.02}, e, "lgbm_resid", 3, Y4)["action"] == "WAITING"
+    # confidence mode: no proven model / unproven disagreement band are shown but do not block...
     s = Settings(signal_mode="confidence")
-    assert evaluate({**GOOD, "edge_yes": -0.02}, s, "market", 3, ["YES", "YES"])["action"] == "BUY YES"
-    assert evaluate(GOOD, e, "market", 3, ["YES", "YES"])["action"] == "WAITING"        # edge mode: no proven edge
-    assert evaluate({**GOOD, "edge_yes": 0.01}, e, "lgbm_resid", 3, ["YES", "YES"])["action"] == "WAITING"
+    assert evaluate({**GOOD, "disagree_ok": 0.0}, s, "market", 3, Y4)["action"] == "BUY YES"
+    # ...but the fee gate applies in every mode: expected profit after fees must be >= 1c
+    assert evaluate({**GOOD, "edge_yes": 0.005}, s, "market", 3, Y4)["action"] == "WAITING"
+    # edge mode: the disagreement band must have made money out-of-sample
+    assert evaluate({**GOOD, "disagree_ok": 0.0}, e, "lgbm_resid", 3, Y4)["action"] == "WAITING"
+    assert evaluate(GOOD, e, "market", 3, Y4)["action"] == "WAITING"        # edge mode: no proven edge
+    assert evaluate({**GOOD, "edge_yes": 0.01}, e, "lgbm_resid", 3, Y4)["action"] == "WAITING"
     # each single failure => WAITING
     assert evaluate(GOOD, s, "lgbm_resid", 3, ["YES"])["action"] == "WAITING"           # not stable yet
     for k, v in (("grade", "B"), ("n_feeds", 2), ("secs_left", 45), ("ood", "sig15"), ("yes_ask", 0.95),
                  ("p_champion", 0.70),
                  ("p_base", 0.40), ("buyers_1m", 0.2), ("disagreement", 0.2), ("yes_ask", None)):
-        sig = evaluate({**GOOD, k: v}, s, "lgbm_resid", 3, ["YES", "YES"])
+        sig = evaluate({**GOOD, k: v}, s, "lgbm_resid", 3, Y4)
         assert sig["action"] == "WAITING", k
     assert evaluate({**GOOD, "p_champion": None}, s, "lgbm_resid", 3, [])["action"] == "WAITING"
 
@@ -57,21 +63,21 @@ MODEL_GOOD = {**GOOD, "p_model": 0.80, "p_base": 0.80, "p_baseline_cal": 0.79, "
 
 def test_model_mode():
     m = Settings(signal_mode="model", signal_min_edge=0.02, signal_min_confidence=0.70)
-    sig = evaluate(MODEL_GOOD, m, "market", 3, ["YES", "YES"])
+    sig = evaluate(MODEL_GOOD, m, "market", 3, Y4)
     # judged on the market-free models even though the Kalshi price says 40% and grade is C
     assert sig["action"] == "BUY YES", sig["reason"]
     assert sig["edge"] == pytest.approx(0.80 - 0.70 - 0.0147)        # ceil(0.07*100*.7*.3)=1.47c
     # supply zone between price and target, not broken -> blocked
     blocked = {**MODEL_GOOD, "spot": 98.0, "res_level": 98.5}
-    assert evaluate(blocked, m, "market", 3, ["YES", "YES"])["action"] == "WAITING"
+    assert evaluate(blocked, m, "market", 3, Y4)["action"] == "WAITING"
     # ...unless price just broke supply upward
     broke = {**blocked, "brk_up_ago": 120, "brk_up_level": 97.9}
-    assert evaluate(broke, m, "market", 3, ["YES", "YES"])["action"] == "BUY YES"
+    assert evaluate(broke, m, "market", 3, Y4)["action"] == "BUY YES"
     # only one market-free estimate (no trained model) -> models-agree fails
     one = {**MODEL_GOOD, "p_baseline_cal": None, "p_lgbm_nomkt": None}
-    assert evaluate(one, m, "market", 3, ["YES", "YES"])["action"] == "WAITING"
+    assert evaluate(one, m, "market", 3, Y4)["action"] == "WAITING"
     # still needs edge vs the price you pay
-    assert evaluate({**MODEL_GOOD, "yes_ask": 0.79}, m, "market", 3, ["YES", "YES"])["action"] == "WAITING"
+    assert evaluate({**MODEL_GOOD, "yes_ask": 0.79}, m, "market", 3, Y4)["action"] == "WAITING"
 
 
 def test_setup_marks_on_chart(tmp_path):

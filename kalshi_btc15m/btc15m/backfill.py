@@ -174,5 +174,12 @@ async def run(s: Settings, days: float, what: str) -> None:
         await backfill_kalshi(s, days, conn)
     if what in ("all", "spot"):
         await backfill_spot(days, conn)
+    if what in ("all", "dvol"):
+        try:   # implied-vol history, so the iv features can be tested on the whole dataset
+            from .sources.extras import backfill_dvol
+            n = await backfill_dvol(conn, days)
+            log.info("  deribit DVOL: %d one-minute values", n)
+        except Exception as e:  # noqa: BLE001 - optional input
+            log.warning("  ! DVOL history unavailable (%s); iv features will use live data only", e)
     conn.close()
     log.info("backfill done")

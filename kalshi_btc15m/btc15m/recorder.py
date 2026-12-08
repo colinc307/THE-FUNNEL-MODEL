@@ -17,7 +17,7 @@ from datetime import datetime, timezone
 
 from . import db
 from .config import Settings
-from .sources.exchanges import FeedManager
+from .sources.exchanges import PERP_FEEDS, FeedManager
 from .sources.kalshi import KalshiError, KalshiPublic, parse_market, parse_orderbook, pick_active
 
 log = logging.getLogger("btc15m")
@@ -56,6 +56,18 @@ class Recorder:
         self.feeds = FeedManager(settings.sources, settings.feed_stale_after_s,
                                  settings.rest_fallback_after_s, settings.reconnect_min_s,
                                  settings.reconnect_max_s, on_event=self._feed_event)
+        self.perps = FeedManager(settings.perp_sources, settings.feed_stale_after_s,
+                                 settings.rest_fallback_after_s, settings.reconnect_min_s,
+                                 settings.reconnect_max_s, on_event=self._feed_event, registry=PERP_FEEDS)
+        self.stream = None
+        if settings.kalshi_key_id and settings.kalshi_key_path:
+            try:
+                from .sources.kalshi_ws import KalshiStream
+                self.stream = KalshiStream(settings.kalshi_ws_url, settings.kalshi_key_id, settings.kalshi_key_path)
+                self.s.snapshot_interval_s = min(self.s.snapshot_interval_s, 1.0)
+            except Exception as e:  # noqa: BLE001
+                log.warning("  ! kalshi websocket disabled: %s", e)
+        self._market_ts = 0.0
         self.active: dict | None = None
         self.schedule: list[dict] = []
         self.schedule_ts = 0.0
@@ -70,6 +82,12 @@ class Recorder:
         db.log_feed_event(self.conn, now, source, event, detail)
         n_up = sum(f.healthy(now) for f in self.feeds.feeds) if hasattr(self, "feeds") else 0
         tot = len(self.s.sources)
+        if source in PERP_FEEDS:   # perps are optional model inputs: keep their messages short
+            if event in ("connected", "up"):
+                log.info("  + perp %-11s %s", source, event)
+            elif event in ("down", "error"):
+                log.warning("  ! perp %-11s %s (optional; spot recording unaffected)", source, event)
+            return
         if event == "connected":
             log.info("  + %-8s connected", source)
         elif event in ("disconnected", "error"):
@@ -85,6 +103,12 @@ class Recorder:
     async def spot_loop(self) -> None:
         while not self._stop.is_set():
             t = await sleep_until_multiple(self.s.spot_interval_s)
+            try:
+                prow, _ = self.perps.sample(time.time())
+                db.insert_perp(self.conn, int(round(t)), prow)
+                self.perps.take_trades()   # perp prints are summed per second in perp_ticks only
+            except Exception:  # noqa: BLE001
+                log.exception("perp sample failed")
             try:
                 rows, comp = self.feeds.sample(time.time())
                 self.comp = comp
@@ -139,11 +163,27 @@ class Recorder:
                 if not self.active:
                     continue
                 tk = self.active["ticker"]
-                m_raw, ob_raw = await asyncio.gather(self.kalshi.market(tk), self.kalshi.orderbook(tk))
+                ob_raw = None
+                if self.stream is not None:
+                    self.stream.follow(tk)
+                    ob_raw = self.stream.book(tk)
+                need_market = ob_raw is None or now - self._market_ts >= 10 or self.active["floor_strike"] is None
+                if ob_raw is None:
+                    m_raw, ob_raw = await asyncio.gather(self.kalshi.market(tk), self.kalshi.orderbook(tk))
+                elif need_market:
+                    m_raw = await self.kalshi.market(tk)
+                else:
+                    m_raw = None
                 ts = time.time()
-                m = parse_market(m_raw)
-                m["updated_ts"] = ts
-                db.upsert_market(self.conn, m)
+                if m_raw is not None:
+                    m = parse_market(m_raw)
+                    m["updated_ts"] = ts
+                    db.upsert_market(self.conn, m)
+                    self._market_ts = ts
+                    self._last_m = m
+                else:
+                    m = getattr(self, "_last_m", None) or {"floor_strike": None, "last_price": None,
+                                                           "volume": None, "open_interest": None}
                 if m["floor_strike"] is not None:
                     if self.active["floor_strike"] is None:
                         log.info("== TARGET SET %s  %s", tk, money(m["floor_strike"]))
@@ -164,7 +204,8 @@ class Recorder:
                 if not self.kalshi_ok:
                     log.info("  + kalshi   API reachable again")
                     self.kalshi_ok = True
-                self._print_status(snap)
+                if int(ts) % 5 < self.s.snapshot_interval_s:   # console line every ~5 s
+                    self._print_status(snap)
             except KalshiError as e:
                 if self.kalshi_ok:
                     log.warning("  ! kalshi   %s (will keep retrying)", e)
@@ -188,6 +229,59 @@ class Recorder:
                  "--" if mid is None else f"{mid:.3f}",
                  "--" if s["volume"] is None else f"{s['volume'] / 1e6:.2f}M",
                  s["n_feeds"], self.feeds.n_total)
+
+    # ---- extra inputs (each optional; failures are logged once and retried) ----------
+    async def _quiet(self, name: str, coro) -> None:
+        try:
+            await coro
+            if name in self._extra_bad:
+                self._extra_bad.discard(name)
+                log.info("  + %-8s back", name)
+        except Exception as e:  # noqa: BLE001
+            if name not in self._extra_bad:
+                self._extra_bad.add(name)
+                log.warning("  ! %-8s unavailable (%s); retrying quietly", name, str(e)[:120] or type(e).__name__)
+
+    async def dvol_loop(self) -> None:
+        from .sources.extras import fetch_dvol
+
+        async def once():
+            now = time.time()
+            rows = await fetch_dvol(self.http, now - 1800, now)
+            self.conn.executemany("INSERT OR REPLACE INTO dvol (ts, value) VALUES (?,?)", rows)
+        while not self._stop.is_set():
+            await self._quiet("dvol", once())
+            await asyncio.sleep(self.s.dvol_poll_s)
+
+    async def poly_loop(self) -> None:
+        from .sources.extras import PolyPoller
+        pp = PolyPoller()
+
+        async def once():
+            if not self.active:
+                return
+            q = await pp.quote(self.http, int(self.active["open_ts"]))
+            if q:
+                self.conn.execute("INSERT INTO poly_quotes (ts, slug, window_start, p_up, bid, ask) VALUES (?,?,?,?,?,?)",
+                                  (q["ts"], q["slug"], q["window_start"], q["p_up"], q["bid"], q["ask"]))
+        while not self._stop.is_set():
+            await self._quiet("polymkt", once())
+            await asyncio.sleep(self.s.poly_poll_s)
+
+    async def ktrades_loop(self) -> None:
+        from .sources.extras import parse_kalshi_trades
+
+        async def once():
+            if not self.active:
+                return
+            tk = self.active["ticker"]
+            d = await self.kalshi.trades(tk, min_ts=int(time.time()) - 120)
+            rows = [r for r in parse_kalshi_trades(d) if r[1] is not None]
+            self.conn.executemany("INSERT OR IGNORE INTO kalshi_trades (trade_id, ts, ticker, yes_price, count, "
+                                  "taker_side) VALUES (?,?,?,?,?,?)", rows)
+        while not self._stop.is_set():
+            await self._quiet("ktrades", once())
+            await asyncio.sleep(self.s.kalshi_trades_poll_s)
 
     async def settle_loop(self) -> None:
         while not self._stop.is_set():
@@ -239,18 +333,28 @@ class Recorder:
             except NotImplementedError:  # Windows
                 pass
         await self.feeds.start()
+        await self.perps.start()
+        import httpx
+        self.http = httpx.AsyncClient(headers={"User-Agent": "btc15m-research/0.1"})
+        self._extra_bad: set[str] = set()
         try:  # warm start: 3 h of 1-min bars so volatility features are valid immediately
             from .backfill import backfill_spot
             await asyncio.wait_for(backfill_spot(3 / 24, self.conn), timeout=60)
         except Exception as e:  # noqa: BLE001
             log.warning("  ! warm-up candles failed (%s); volatility needs ~15 min to settle", e)
-        tasks = [asyncio.create_task(c) for c in (self.spot_loop(), self.snapshot_loop(), self.settle_loop())]
+        loops = [self.spot_loop(), self.snapshot_loop(), self.settle_loop(), self.dvol_loop(), self.poly_loop(),
+                 self.ktrades_loop()]
+        if self.stream is not None:
+            loops.append(self.stream.run())
+        tasks = [asyncio.create_task(c) for c in loops]
         await self._stop.wait()
         log.info("stopping...")
         for t in tasks:
             t.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
         await self.feeds.stop()
+        await self.perps.stop()
+        await self.http.aclose()
         await self.kalshi.aclose()
         self.conn.close()
         log.info("stopped cleanly")

@@ -41,8 +41,8 @@ def housekeeping(s: Settings, models_dir: str, reports_dir: str, retrain_every_s
         _btc15m("backfill", "--days", "2", db=s.db_path)
     while True:
         time.sleep(retrain_every_s)
-        _btc15m("backfill", "--days", "2", db=s.db_path)
-        _btc15m("improve", "--models", models_dir, "--reports", reports_dir, db=s.db_path)
+        # the same cycle as `btc15m daily`: new candles, scoreboard, retrain, blend weights, scalp report
+        _btc15m("daily", "--days", "3", "--models", models_dir, "--reports", reports_dir, db=s.db_path)
 
 
 def run(s: Settings, models_dir: str, reports_dir: str, host: str, port: int) -> None:
@@ -54,6 +54,7 @@ def run(s: Settings, models_dir: str, reports_dir: str, host: str, port: int) ->
     from . import db
     db.connect(s.db_path).close()   # create schema + WAL once, before threads race for it
     threading.Thread(target=housekeeping, args=(s, models_dir, reports_dir), daemon=True).start()
+    os.environ.setdefault("BTC15M_REPORTS_DIR", reports_dir)   # the dashboard reads lag.json from here
     threading.Thread(target=web.serve, args=(s, models_dir, host, port), daemon=True).start()
 
     async def main() -> None:

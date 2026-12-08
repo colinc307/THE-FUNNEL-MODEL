@@ -83,6 +83,32 @@ CREATE TABLE IF NOT EXISTS composite (
     sources           TEXT
 );
 
+-- BTC perpetual futures (lead spot by seconds; NEVER part of the settlement composite)
+CREATE TABLE IF NOT EXISTS perp_ticks (
+    ts        INTEGER NOT NULL,
+    source    TEXT NOT NULL,       -- hyperliquid / okx
+    bid REAL, ask REAL, mid REAL,
+    bid_depth REAL, ask_depth REAL,  -- BTC within 10 bps of mid
+    buy_vol REAL, sell_vol REAL,     -- taker volume during this second
+    funding REAL, open_interest REAL, mark REAL, oracle REAL,
+    PRIMARY KEY (ts, source)
+);
+
+-- Deribit BTC implied-volatility index (DVOL, annualised %), one row per minute
+CREATE TABLE IF NOT EXISTS dvol (ts INTEGER PRIMARY KEY, value REAL);
+
+-- Polymarket 15-minute BTC Up/Down price for the same window
+CREATE TABLE IF NOT EXISTS poly_quotes (
+    ts REAL NOT NULL, slug TEXT, window_start INTEGER, p_up REAL, bid REAL, ask REAL
+);
+CREATE INDEX IF NOT EXISTS ix_poly_ts ON poly_quotes(ts);
+
+-- Kalshi public trades on the active market (maker-fill simulation, lag study)
+CREATE TABLE IF NOT EXISTS kalshi_trades (
+    trade_id TEXT PRIMARY KEY, ts REAL, ticker TEXT, yes_price REAL, count REAL, taker_side TEXT
+);
+CREATE INDEX IF NOT EXISTS ix_ktrades ON kalshi_trades(ticker, ts);
+
 CREATE TABLE IF NOT EXISTS feed_events (
     id                INTEGER PRIMARY KEY,
     ts                REAL NOT NULL,
@@ -200,12 +226,33 @@ MIGRATIONS = [
     ("predictions", "z60", "REAL"),
     ("predictions", "z3", "REAL"),
     ("predictions", "scalp_regime", "TEXT"),
+    # perp futures, implied vol, event calendar, Polymarket (btc15m/extras.py)
+    ("predictions", "perp_basis", "REAL"),
+    ("predictions", "perp_lead", "REAL"),
+    ("predictions", "perp_zmom1", "REAL"),
+    ("predictions", "perp_flow60", "REAL"),
+    ("predictions", "perp_book_imb", "REAL"),
+    ("predictions", "iv_ratio", "REAL"),
+    ("predictions", "z_iv", "REAL"),
+    ("predictions", "mins_to_event", "REAL"),
+    ("predictions", "event_name", "TEXT"),
+    ("predictions", "p_poly", "REAL"),
+    ("predictions", "poly_gap", "REAL"),
+    ("predictions", "disagree_band", "TEXT"),
+    ("predictions", "disagree_ok", "REAL"),
+    ("paper_scalps", "edge", "REAL"),
+    ("paper_scalps", "maker", "REAL"),
+    ("paper_scalps", "order_ts", "REAL"),
+    ("paper_scalps", "order_price", "REAL"),
+    ("paper_scalps", "queue_ahead", "REAL"),
 ]
 
 
 def _migrate(conn: sqlite3.Connection) -> None:
     for table, col, typ in MIGRATIONS:
         have = {r[1] for r in conn.execute(f"PRAGMA table_info({table})")}
+        if not have:   # table created later by its own module (e.g. paper_scalps)
+            continue
         if col not in have:
             conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {typ}")
 
@@ -269,6 +316,14 @@ def insert_trades(conn: sqlite3.Connection, trades: list[tuple], keep_s: float =
         conn.execute("BEGIN")
         conn.executemany("INSERT INTO trades (ts, source, price, size, side) VALUES (?,?,?,?,?)", trades)
         conn.execute("DELETE FROM trades WHERE ts < ?", (trades[-1][0] - keep_s,))  # indexed, tiny
+
+
+def insert_perp(conn: sqlite3.Connection, ts: int, rows: list[dict]) -> None:
+    cols = ["ts", "source", "bid", "ask", "mid", "bid_depth", "ask_depth", "buy_vol", "sell_vol",
+            "funding", "open_interest", "mark", "oracle"]
+    if rows:
+        conn.executemany(f"INSERT OR REPLACE INTO perp_ticks ({','.join(cols)}) VALUES ({','.join('?' * len(cols))})",
+                         [[ts] + [r.get(c) for c in cols[1:]] for r in rows])
 
 
 def log_feed_event(conn: sqlite3.Connection, ts: float, source: str, event: str, detail: str = "") -> None:

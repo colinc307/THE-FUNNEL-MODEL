@@ -80,10 +80,18 @@ LIVE_MIN_WINDOWS = 500  # live-only model (order flow, book imbalance) switches 
 LIVE_RESID_FEATURES = RESID_FEATURES + LIVE_FEATURES
 
 
-def maybe_add_live_model(df: pd.DataFrame) -> dict:
+def maybe_add_live_model(df: pd.DataFrame, gate: dict | None = None) -> dict:
     """Return the model specs to use; adds `lgbm_live` once there is enough live data.
-    It is trained and evaluated on live rows only (backfill has no order-flow data)."""
+    It is trained and evaluated on live rows only (backfill has no order-flow data).
+    Input groups that passed the feature gate (btc15m/gate.py) join the LightGBM models."""
+    from .gate import accepted
     specs = dict(MODEL_SPECS)
+    extra, extra_mf = accepted(gate), accepted(gate, market_free=True)
+    if extra:
+        specs["lgbm_resid"] = (MarketResidualLGBM, RESID_FEATURES + extra)
+    if extra_mf:
+        nm = NO_MKT + extra_mf
+        specs["lgbm_nomkt"] = (lambda: make_lgbm(nm), nm)
     if "source" in df and df.loc[df["source"] == "live", "ticker"].nunique() >= LIVE_MIN_WINDOWS:
         specs["lgbm_live"] = (MarketResidualLGBM, LIVE_RESID_FEATURES)
     return specs
@@ -173,7 +181,10 @@ def train_and_report(conn, reports_dir: str, models_dir: str, min_train_days=21,
     log.info("dataset: %d rows, %d windows (%s .. %s)", len(df), df["ticker"].nunique(),
              time.strftime("%Y-%m-%d", time.gmtime(df.close_ts.min())),
              time.strftime("%Y-%m-%d", time.gmtime(df.close_ts.max())))
-    specs = maybe_add_live_model(df)
+    from . import gate as fgate
+    log.info("feature gate: does each new input group help, walk-forward?")
+    gate = fgate.feature_gate(df, RESID_FEATURES, MarketResidualLGBM)
+    specs = maybe_add_live_model(df, gate)
     wf = walk_forward(df, min_train_days, test_days, specs=specs)
     oos = wf.oos
     cols = dict(PRED_COLS)
@@ -206,7 +217,7 @@ def train_and_report(conn, reports_dir: str, models_dir: str, min_train_days=21,
     imp = {}
     try:
         lg = fitted["lgbm_resid"]["model"].m
-        imp = dict(sorted(zip(RESID_FEATURES[1:], lg.booster_.feature_importance("gain").round(1).tolist()),
+        imp = dict(sorted(zip(fitted["lgbm_resid"]["features"][1:], lg.booster_.feature_importance("gain").round(1).tolist()),
                           key=lambda x: -x[1]))
     except Exception:  # noqa: BLE001
         pass
@@ -218,7 +229,7 @@ def train_and_report(conn, reports_dir: str, models_dir: str, min_train_days=21,
         "trained_at": time.time(), "train_rows": len(df), "train_windows": int(df["ticker"].nunique()),
         "data_end": float(df["close_ts"].max()), "folds": wf.folds,
         "oos_scores": scores.replace({np.nan: None}).to_dict("records"),
-        "champion": champion, "lgbm_importance": imp,
+        "champion": champion, "lgbm_importance": imp, "feature_gate": gate,
         # calibration of OOS champion probabilities, used for live confidence grading
         "reliability": ev.calibration_table(oos[PRED_COLS[champion]], oos["y"], bins=10).to_dict("records"),
     }
@@ -236,6 +247,11 @@ def train_and_report(conn, reports_dir: str, models_dir: str, min_train_days=21,
         confluence.evaluate(df, reports_dir, models_dir)
     except Exception:  # noqa: BLE001
         log.exception("grade evaluation failed")
+    try:   # who is right when the market-free model disagrees with the price? (btc15m/gate.py)
+        bands = fgate.disagreement_bands(oos, models_dir)
+        fgate.write_report(f"{reports_dir}/gate_report.md", gate, bands)
+    except Exception:  # noqa: BLE001
+        log.exception("disagreement bands failed")
     oos.to_parquet(f"{reports_dir}/oos_predictions.parquet") if _has_parquet() else \
         oos.to_csv(f"{reports_dir}/oos_predictions.csv.gz", index=False)
     write_report(f"{reports_dir}/phase2_report.md", df, scores, buckets, mcal, meta)
@@ -294,9 +310,11 @@ def predict_all(bundle: dict, df: pd.DataFrame) -> pd.DataFrame:
     out = pd.DataFrame(index=df.index)
     out["p_market"] = df["mid"]
     out["p_base"] = df["p_base"]
+    from .inputs import INPUT_COLS
     for name, d in bundle["models"].items():
-        X = df[d["features"]]
-        ok = X.notna().all(axis=1)
+        X = df[[f for f in d["features"] if f in df]].reindex(columns=d["features"])
+        # optional inputs (perp, Polymarket...) may be missing live: LightGBM handles NaN there
+        ok = X[[f for f in d["features"] if f not in INPUT_COLS]].notna().all(axis=1)
         p = np.full(len(df), np.nan)
         if ok.any():
             p[ok.values] = d["model"].predict_proba(X[ok].values)[:, 1]

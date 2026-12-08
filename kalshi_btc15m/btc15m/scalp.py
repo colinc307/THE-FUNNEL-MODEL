@@ -60,9 +60,11 @@ class ScalpRule:
     tp_gap: float | None = None        # take-profit = entry + tp_gap (set when the trade opens)
     contracts: float = 100
     fee_coef: float = 0.07
+    maker: bool = False                # rest a bid at the best bid instead of buying at the ask
 
 
 LIVE_SCALPS = [
+    # a short list on purpose: with a dozen strategies one of them looks good by luck
     ScalpRule("scalp_25-40_to_55", entry_lo=0.25, entry_hi=0.40, take_profit=0.55),
     # let winners run, sell on a reversal (flow + momentum against, zone break) or a 7c pullback
     ScalpRule("scalp_40-60_reversal", take_profit=0.90, reversal=True, trail_arm=0.10),
@@ -71,17 +73,16 @@ LIVE_SCALPS = [
     ScalpRule("scalp_model_25-40_to_55", entry_lo=0.25, entry_hi=0.40, take_profit=0.55, direction="scalp_model",
               model_band="low"),
     ScalpRule("scalp_model_40-60_to_75", direction="scalp_model", model_band="mid"),
-    ScalpRule("scalp_model_40-50_to_65", entry_lo=0.40, entry_hi=0.50, take_profit=0.65, direction="scalp_model",
-              model_band="mid65"),
-    # graded confluence calls: each grade on its own, +10c target, else out at 60 s / settle
-    ScalpRule("grade_A_+10c", entry_lo=0.05, entry_hi=0.89, take_profit=0.99, direction="grade", grade_min="A", tp_gap=0.10),
-    ScalpRule("grade_B+_+10c", entry_lo=0.05, entry_hi=0.89, take_profit=0.99, direction="grade", grade_min="B", tp_gap=0.10),
-    ScalpRule("grade_C+_+10c", entry_lo=0.05, entry_hi=0.89, take_profit=0.99, direction="grade", grade_min="C", tp_gap=0.10),
-    # swings at any price: take-profit = entry + 10c / + 20c (stored with the trade)
     ScalpRule("scalp_model_swing_+10", entry_lo=0.05, entry_hi=0.89, take_profit=0.99, direction="scalp_model",
               model_band="swing10"),
-    ScalpRule("scalp_model_swing_+20", entry_lo=0.05, entry_hi=0.79, take_profit=0.99, direction="scalp_model",
-              model_band="swing20"),
+    # graded confluence calls, +10c target, else out at 60 s / settle
+    ScalpRule("grade_A_+10c", entry_lo=0.05, entry_hi=0.89, take_profit=0.99, direction="grade", grade_min="A", tp_gap=0.10),
+    ScalpRule("grade_B+_+10c", entry_lo=0.05, entry_hi=0.89, take_profit=0.99, direction="grade", grade_min="B", tp_gap=0.10),
+    # MAKER versions: rest a bid instead of paying the ask (no fee), only filled when the market
+    # trades through it; the take-profit also rests as an offer (no fee)
+    ScalpRule("maker_25-40_to_55", entry_lo=0.25, entry_hi=0.40, take_profit=0.55, maker=True),
+    ScalpRule("maker_scalp_model_swing_+10", entry_lo=0.05, entry_hi=0.89, take_profit=0.99, direction="scalp_model",
+              model_band="swing10", maker=True),
 ]
 
 
@@ -101,6 +102,8 @@ def choose_side(row: dict, r: ScalpRule, rng: np.random.Generator | None = None)
     """Which side to scalp at this moment, or None."""
     ya, yb = _f(row.get("yes_ask")), _f(row.get("yes_bid"))
     asks = {"YES": ya, "NO": None if yb is None else 1 - yb}
+    if r.maker:   # a resting bid: the band applies to the price we would rest at (the best bid)
+        asks = {"YES": yb, "NO": None if ya is None else 1 - ya}
     if r.direction == "random":
         side = "YES" if (rng or np.random.default_rng()).random() < 0.5 else "NO"
     elif r.direction == "grade":            # A / B / C confluence calls (btc15m/confluence.py)
@@ -183,8 +186,9 @@ def bid_of(side: str, yes_bid, yes_ask):
 
 # ----------------------------- backtest -----------------------------
 
-def simulate(oos: pd.DataFrame, r: ScalpRule, seed: int = 0) -> pd.DataFrame:
-    """One scalp per window on out-of-sample rows (1-min). Returns one row per trade."""
+def simulate(oos: pd.DataFrame, r: ScalpRule, seed: int = 0, slippage: float = 0.0) -> pd.DataFrame:
+    """One scalp per window on out-of-sample rows (1-min). Returns one row per trade.
+    `slippage` is paid per contract on each taker leg (entry above the ask, exit below the bid)."""
     need = ["ticker", "ts", "secs_left", "yes_bid", "yes_ask", "y"]
     d = oos.dropna(subset=["yes_bid", "yes_ask"])[[c for c in oos.columns]].sort_values(["ticker", "ts"])
     if "p_model" not in d:
@@ -199,7 +203,7 @@ def simulate(oos: pd.DataFrame, r: ScalpRule, seed: int = 0) -> pd.DataFrame:
             if r.min_secs_left <= row["secs_left"] <= r.max_secs_left:
                 side = choose_side(row, r, rng)
                 if side:
-                    entry = (i, side, row["yes_ask"] if side == "YES" else 1 - row["yes_bid"])
+                    entry = (i, side, min((row["yes_ask"] if side == "YES" else 1 - row["yes_bid"]) + slippage, 0.99))
                     break
         if entry is None:
             continue
@@ -214,7 +218,7 @@ def simulate(oos: pd.DataFrame, r: ScalpRule, seed: int = 0) -> pd.DataFrame:
             peak = max(peak, bid)
             why = exit_decision(r, side, px, bid, peak, row["secs_left"], row)
             if why:
-                exit_px, reason = bid, why
+                exit_px, reason = max(bid - slippage, 0.0), why
                 fee_out, exit_left = _fee(exit_px, r), row["secs_left"]
                 break
         if exit_px is None:
@@ -266,17 +270,17 @@ def load_oos(reports_dir: str) -> pd.DataFrame:
     raise SystemExit(f"no out-of-sample predictions in {reports_dir}: run `btc15m train` first")
 
 
-def report(oos: pd.DataFrame, path: str, rules: list[ScalpRule] | None = None) -> pd.DataFrame:
+def report(oos: pd.DataFrame, path: str, rules: list[ScalpRule] | None = None, slippage: float = 0.005) -> pd.DataFrame:
     rows = []
     for r in rules or sweep_rules():
-        s = summarize(simulate(oos, r))
+        s = summarize(simulate(oos, r, slippage=slippage))
         rows.append({"rule": r.name, **{k: v for k, v in s.items() if k != "exits"},
                      "exits": ", ".join(f"{k} {v}" for k, v in s.get("exits", {}).items())})
     tab = pd.DataFrame(rows)
     n_win = oos["ticker"].nunique()
     lines = ["# Scalp backtest (out-of-sample, 1-minute resolution)", "",
              f"{n_win} windows. Buy at the ask inside the band, sell at the bid at the take-profit; "
-             "taker fee on both legs; one scalp per window; 4-14 min left at entry; anything not "
+             f"taker fee on both legs plus {slippage * 100:.1f}c slippage per leg; one scalp per window; 4-14 min left at entry; anything not "
              "sold by 60 s left is sold at the bid. `avg_c` = average profit per contract in cents "
              "after fees, with a 95% bootstrap interval. RANDOM = same rule with a coin-flip "
              "direction (no skill): beating it is what counts.", "",
@@ -310,45 +314,142 @@ CREATE TABLE IF NOT EXISTS paper_scalps (
 """
 
 
-class ScalpBook:
-    """Live paper scalps driven by the predictor's 5-second predictions. Never sends orders."""
+def edge_estimate(r: ScalpRule, side: str, px: float, row: dict, grade_hist: dict | None = None) -> float | None:
+    """Expected profit per contract after fees for opening this scalp now, or None if unknown.
+      scalp model : its own expected profit (both fees included)
+      grade       : that grade's measured +10c-swing result (models/grades.json), else as below
+      otherwise   : model P(side) - price - entry fee (holding to settlement)"""
+    if r.direction == "scalp_model":
+        return _f(row.get("scalp_exp"))
+    if r.direction == "grade" and grade_hist:
+        h = grade_hist.get(f"{row.get('setup_grade')}_{row.get('setup_dir')}")
+        if h and h.get("swing_c") is not None:
+            return float(h["swing_c"]) / 100
+    p = _f(row.get("p_model"))
+    if p is None:
+        p = _f(row.get("p_base"))
+    if p is None:
+        return None
+    p_side = p if side == "YES" else 1 - p
+    return p_side - px - (0.0 if r.maker else fee_per_contract(px, r.contracts, r.fee_coef))
 
-    def __init__(self, conn, rules=LIVE_SCALPS, fee_coef: float = 0.07):
+
+def strategy_status(n: int, avg_c: float | None, lo_c: float | None, hi_c: float | None) -> str:
+    """PROVEN: 100+ trades and the whole 95% interval above +1c. LOSING: 100+ trades, whole interval
+    below 0. Otherwise TESTING."""
+    if n >= 100 and lo_c is not None and lo_c > 1:
+        return "PROVEN"
+    if n >= 100 and hi_c is not None and hi_c < 0:
+        return "LOSING"
+    return "TESTING"
+
+
+class ScalpBook:
+    """Live paper scalps driven by the predictor. Never sends orders.
+
+    Fills walk the recorded book (size + slippage); maker rules rest a bid and are only filled
+    when public Kalshi trades or the book trade through it; every entry needs an expected profit
+    after fees of at least `min_edge`; a strategy with 200+ closed trades whose whole 95% interval
+    is below zero stops opening new trades (auto_pause)."""
+
+    def __init__(self, conn, rules=LIVE_SCALPS, fee_coef: float = 0.07, slippage: float = 0.0,
+                 min_edge: float | None = None, maker_secs: float = 60, auto_pause: bool = False,
+                 models_dir: str | None = None):
         self.conn, self.rules = conn, [replace(r, fee_coef=fee_coef) for r in rules]
+        self.slippage, self.min_edge, self.maker_secs, self.auto_pause = slippage, min_edge, maker_secs, auto_pause
+        self.models_dir = models_dir
         self.rng = np.random.default_rng()
         conn.executescript(SCALP_SCHEMA)
-        for col in ("peak", "tp"):   # databases created before reversal exits / swing targets
-            try:
+        for col in ("peak", "tp", "edge", "maker", "order_ts", "order_price", "queue_ahead"):
+            try:   # databases created before these features
                 conn.execute(f"ALTER TABLE paper_scalps ADD COLUMN {col} REAL")
             except Exception:  # noqa: BLE001 - column already there
                 pass
+        self._paused: set[str] = set()
+        self._paused_ts = 0.0
+        self._gh, self._gh_ts = None, 0.0
+
+    def _grade_hist(self) -> dict | None:
+        if not self.models_dir or time.time() - self._gh_ts < 300:
+            return self._gh
+        import json
+        p = Path(self.models_dir) / "grades.json"
+        try:
+            self._gh = json.loads(p.read_text(encoding="utf-8")) if p.exists() else None
+        except (OSError, ValueError):
+            self._gh = None
+        self._gh_ts = time.time()
+        return self._gh
+
+    def paused(self) -> set[str]:
+        if not self.auto_pause:
+            return set()
+        if time.time() - self._paused_ts > 300:
+            self._paused = {r["strategy"] for r in live_summary(self.conn, [x.name for x in self.rules])
+                            if r["closed"] >= 200 and r.get("hi_c") is not None and r["hi_c"] < 0}
+            self._paused_ts = time.time()
+        return self._paused
 
     def on_prediction(self, pred: dict, snap: dict) -> None:
+        from . import fills
         tk, left = pred["ticker"], pred.get("secs_left")
         ya, na = _f(pred.get("yes_ask")), _f(pred.get("no_ask"))
-        row = {**pred, "yes_bid": None if na is None else 1 - na}
+        row = {**pred, "yes_bid": None if na is None else round(1 - na, 4)}
+        book = snap.get("book_json")
+        now = time.time()
+        paused = self.paused()
         for r in self.rules:
             pos = self.conn.execute("SELECT * FROM paper_scalps WHERE strategy=? AND ticker=?", (r.name, tk)).fetchone()
             if pos is None:
-                if pred.get("ood") or left is None or not (r.min_secs_left <= left <= r.max_secs_left):
+                if r.name in paused or pred.get("ood") or left is None or not (r.min_secs_left <= left <= r.max_secs_left):
                     continue
                 side = choose_side(row, r, self.rng)
                 if not side:
                     continue
-                px = ya if side == "YES" else na
-                size = snap.get("no_bid_size") if side == "YES" else snap.get("yes_bid_size")
-                qty = float(int(min(r.contracts, size))) if size else 0.0
-                if qty < 1:
+                tp_of = lambda px: ((_f(pred.get("scalp_tp")) or r.take_profit) if r.direction == "scalp_model" and not r.tp_gap
+                                    else min(px + r.tp_gap, 0.99) if r.tp_gap else r.take_profit)
+                if r.maker:
+                    px = row["yes_bid"] if side == "YES" else (None if ya is None else round(1 - ya, 4))
+                    if px is None or px <= 0:
+                        continue
+                    if r.direction == "scalp_model" and r.model_band == "swing10":
+                        tp = min(px + 0.10, 0.99)
+                    else:
+                        tp = tp_of(px)
+                    edge = edge_estimate(r, side, px, row, self._grade_hist())
+                    if self.min_edge is not None and (edge is None or edge < self.min_edge):
+                        continue
+                    q = fills.queue_at(book, side, px) if book else 0.0
+                    self.conn.execute(
+                        "INSERT INTO paper_scalps (strategy, ticker, side, qty, tp, edge, maker, order_ts, order_price, "
+                        "queue_ahead) VALUES (?,?,?,?,?,?,1,?,?,?)", (r.name, tk, side, r.contracts, tp, edge, now, px, q))
+                    log.info("  ~ SCALP %-22s REST BID %3s %4.0f @ %.2f (queue %.0f)", r.name, side, r.contracts, px, q)
+                    continue
+                if book:
+                    px, qty = fills.taker_buy(book, side, r.contracts, limit=r.entry_hi, slippage=self.slippage)
+                    qty = float(int(qty))
+                else:   # no recorded book (older snapshots): best ask, capped at its size
+                    px = ya if side == "YES" else na
+                    size = snap.get("no_bid_size") if side == "YES" else snap.get("yes_bid_size")
+                    qty = float(int(min(r.contracts, size))) if size else 0.0
+                if px is None or qty < 1:
+                    continue
+                edge = edge_estimate(r, side, px, row, self._grade_hist())
+                if self.min_edge is not None and (edge is None or edge < self.min_edge):
                     continue
                 fee = fee_per_contract(px, qty, r.fee_coef) * qty
-                tp = ((_f(pred.get("scalp_tp")) or r.take_profit) if r.direction == "scalp_model" else
-                      min(px + r.tp_gap, 0.99) if r.tp_gap else r.take_profit)
+                tp = tp_of(px)
                 self.conn.execute(
                     "INSERT INTO paper_scalps (strategy, ticker, side, entry_ts, entry_secs_left, entry_price, qty, "
-                    "entry_fee, tp) VALUES (?,?,?,?,?,?,?,?,?)", (r.name, tk, side, time.time(), left, px, qty, fee, tp))
-                log.info("  ~ SCALP %-22s BUY %3s %4.0f @ %.2f (sell at %.2f)", r.name, side, qty, px, tp)
+                    "entry_fee, tp, edge, maker) VALUES (?,?,?,?,?,?,?,?,?,?,0)",
+                    (r.name, tk, side, now, left, px, qty, fee, tp, edge))
+                log.info("  ~ SCALP %-22s BUY %3s %4.0f @ %.3f (sell at %.2f, edge %+.3f)", r.name, side, qty, px, tp,
+                         edge if edge is not None else float("nan"))
                 continue
             if pos["exit_ts"] is not None:
+                continue
+            if pos["entry_ts"] is None:      # resting maker bid: filled, cancelled, or still waiting
+                self._check_maker(pos, r, row, ya, na, left, now)
                 continue
             bid = bid_of(pos["side"], row["yes_bid"], ya)
             if bid is None:
@@ -357,32 +458,78 @@ class ScalpBook:
             self.conn.execute("UPDATE paper_scalps SET peak=? WHERE id=?", (peak, pos["id"]))
             rr = replace(r, take_profit=pos["tp"]) if pos["tp"] else r
             reason = exit_decision(rr, pos["side"], pos["entry_price"], bid, peak, left, row)
-            if reason:
-                fee_out = fee_per_contract(bid, pos["qty"], r.fee_coef) * pos["qty"]
-                pnl = (bid - pos["entry_price"]) * pos["qty"] - pos["entry_fee"] - fee_out
-                self.conn.execute("UPDATE paper_scalps SET exit_ts=?, exit_price=?, exit_fee=?, exit_reason=?, pnl=? "
-                                  "WHERE id=?", (time.time(), bid, fee_out, reason, pnl, pos["id"]))
-                log.info("  ~ SCALP %-22s SELL %s @ %.2f (%s)  P&L %+.2f", r.name, pos["side"], bid, reason, pnl)
+            if not reason:
+                continue
+            if pos["maker"] and reason == "take_profit":   # our resting offer at the take-profit was lifted
+                px_out, fee_out = rr.take_profit, 0.0
+            else:
+                px_out = fills.taker_sell(book, pos["side"], pos["qty"], self.slippage)[0] if book else bid
+                fee_out = fee_per_contract(px_out, pos["qty"], r.fee_coef) * pos["qty"]
+            pnl = (px_out - pos["entry_price"]) * pos["qty"] - (pos["entry_fee"] or 0) - fee_out
+            self.conn.execute("UPDATE paper_scalps SET exit_ts=?, exit_price=?, exit_fee=?, exit_reason=?, pnl=? "
+                              "WHERE id=?", (now, px_out, fee_out, reason, pnl, pos["id"]))
+            log.info("  ~ SCALP %-22s SELL %s @ %.3f (%s)  P&L %+.2f", r.name, pos["side"], px_out, reason, pnl)
+
+    def _check_maker(self, pos, r, row, ya, na, left, now) -> None:
+        from . import fills
+        side, price = pos["side"], pos["order_price"]
+        trades = [(t["yes_price"], t["count"], t["taker_side"]) for t in self.conn.execute(
+            "SELECT yes_price, count, taker_side FROM kalshi_trades WHERE ticker=? AND ts > ?",
+            (pos["ticker"], pos["order_ts"]))]
+        best_ask = ya if side == "YES" else na
+        if fills.maker_filled(side, price, pos["qty"], pos["queue_ahead"] or 0.0, trades, best_ask):
+            self.conn.execute("UPDATE paper_scalps SET entry_ts=?, entry_secs_left=?, entry_price=?, entry_fee=0 "
+                              "WHERE id=?", (now, left, price, pos["id"]))
+            log.info("  ~ SCALP %-22s FILLED resting bid %s @ %.2f", r.name, side, price)
+        elif now - pos["order_ts"] > self.maker_secs or (left is not None and left < r.min_secs_left):
+            self.conn.execute("UPDATE paper_scalps SET exit_ts=?, exit_reason='cancelled', qty=0, pnl=0 WHERE id=?",
+                              (now, pos["id"]))
 
     def settle(self) -> None:
+        self.conn.execute("UPDATE paper_scalps SET exit_ts=?, exit_reason='cancelled', qty=0, pnl=0 "
+                          "WHERE exit_ts IS NULL AND entry_ts IS NULL AND ticker IN "
+                          "(SELECT ticker FROM markets WHERE result IS NOT NULL)", (time.time(),))
         rows = self.conn.execute(
             "SELECT s.id, s.side, s.entry_price, s.qty, s.entry_fee, m.result FROM paper_scalps s "
-            "JOIN markets m USING(ticker) WHERE s.exit_ts IS NULL AND m.result IS NOT NULL").fetchall()
+            "JOIN markets m USING(ticker) WHERE s.exit_ts IS NULL AND s.entry_ts IS NOT NULL "
+            "AND m.result IS NOT NULL").fetchall()
         for x in rows:
             won = (x["side"] == "YES") == (x["result"] == "yes")
-            pnl = (float(won) - x["entry_price"]) * x["qty"] - x["entry_fee"]
+            pnl = (float(won) - x["entry_price"]) * x["qty"] - (x["entry_fee"] or 0)
             self.conn.execute("UPDATE paper_scalps SET exit_ts=?, exit_price=?, exit_fee=0, exit_reason='settle', "
                               "pnl=? WHERE id=?", (time.time(), float(won), pnl, x["id"]))
 
 
 def live_summary(conn, active: list[str] | None = None) -> list[dict]:
-    """Per-strategy live record, only for strategies still running (old trades stay in the DB)."""
+    """Per-strategy live record (filled trades only), with the profit per contract, a 95%
+    interval and a status, for strategies still running (old trades stay in the DB)."""
     conn.executescript(SCALP_SCHEMA)
     names = set(active if active is not None else (r.name for r in LIVE_SCALPS))
-    return [dict(r) for r in conn.execute(
-        "SELECT strategy, COUNT(*) trades, SUM(exit_ts IS NOT NULL) closed, "
-        "AVG(CASE WHEN exit_ts IS NOT NULL THEN exit_reason='take_profit' END) tp_rate, "
-        "AVG(CASE WHEN exit_ts IS NOT NULL THEN pnl > 0 END) win_rate, SUM(pnl) pnl, "
-        "SUM(CASE WHEN exit_ts IS NOT NULL AND pnl > 0 THEN 1 ELSE 0 END) wins, "
-        "SUM(CASE WHEN exit_ts IS NOT NULL AND pnl <= 0 THEN 1 ELSE 0 END) losses "
-        "FROM paper_scalps GROUP BY strategy ORDER BY strategy").fetchall() if r["strategy"] in names]
+    have = {r[1] for r in conn.execute("PRAGMA table_info(paper_scalps)")}
+    filled = "entry_ts IS NOT NULL" + (" AND COALESCE(exit_reason,'') != 'cancelled'" if "exit_reason" in have else "")
+    out = []
+    for r in conn.execute(
+            "SELECT strategy, COUNT(*) trades, SUM(exit_ts IS NOT NULL) closed, "
+            "AVG(CASE WHEN exit_ts IS NOT NULL THEN exit_reason='take_profit' END) tp_rate, "
+            "AVG(CASE WHEN exit_ts IS NOT NULL THEN pnl > 0 END) win_rate, SUM(pnl) pnl, "
+            "SUM(CASE WHEN exit_ts IS NOT NULL AND pnl > 0 THEN 1 ELSE 0 END) wins, "
+            "SUM(CASE WHEN exit_ts IS NOT NULL AND pnl <= 0 THEN 1 ELSE 0 END) losses "
+            f"FROM paper_scalps WHERE {filled} GROUP BY strategy ORDER BY strategy").fetchall():
+        if r["strategy"] not in names:
+            continue
+        d = dict(r)
+        x = np.array([v[0] for v in conn.execute(
+            f"SELECT pnl / qty FROM paper_scalps WHERE strategy=? AND exit_ts IS NOT NULL AND qty > 0 AND {filled}",
+            (r["strategy"],))], float)
+        n = len(x)
+        d["avg_c"] = float(100 * x.mean()) if n else None
+        se = float(100 * x.std(ddof=1) / np.sqrt(n)) if n > 1 else None
+        d["lo_c"] = d["avg_c"] - 1.96 * se if se is not None else None
+        d["hi_c"] = d["avg_c"] + 1.96 * se if se is not None else None
+        d["status"] = strategy_status(n, d["avg_c"], d["lo_c"], d["hi_c"])
+        if "maker" in have:
+            o = conn.execute("SELECT COUNT(*) n, SUM(entry_ts IS NOT NULL) f FROM paper_scalps WHERE strategy=? "
+                             "AND maker=1", (r["strategy"],)).fetchone()
+            d["fill_rate"] = (o["f"] or 0) / o["n"] if o["n"] else None
+        out.append(d)
+    return out

@@ -298,6 +298,124 @@ class Bitstamp(Feed):
 FEEDS = {"coinbase": Coinbase, "kraken": Kraken, "bitstamp": Bitstamp}
 
 
+# ---------------------------------------------------------------- perpetual futures
+# Perps trade several times spot volume and usually move first. They are recorded in their own
+# table and used only as model inputs; they never enter the spot composite / settlement proxy.
+
+class PerpFeed(Feed):
+    funding_url = ""
+
+    def __init__(self, *a, **k):
+        super().__init__(*a, **k)
+        self.funding = self.open_interest = self.mark = self.oracle = None
+
+    def _book(self, now, bids, asks):
+        """bids/asks: [[price, size_btc], ...] best first."""
+        if not bids or not asks:
+            return
+        self._set_quote(now, bids[0][0], asks[0][0], bids[0][1], asks[0][1])
+        mid = self.q.mid
+        if mid:
+            self.q.bid_depth = depth_within(bids, mid)
+            self.q.ask_depth = depth_within(asks, mid)
+
+    async def poll_funding(self, client: httpx.AsyncClient) -> None:   # overridden where available
+        return
+
+    def take_sample(self, now: float) -> dict:
+        row = super().take_sample(now)
+        row.update(mid=self.q.mid, funding=self.funding, open_interest=self.open_interest,
+                   mark=self.mark, oracle=self.oracle)
+        return row
+
+
+class Hyperliquid(PerpFeed):
+    """Hyperliquid BTC perp (USDC-margined). Public API, reachable from the US."""
+    name = "hyperliquid"
+    ws_url = "wss://api.hyperliquid.xyz/ws"
+    rest_url = "https://api.hyperliquid.xyz/info"
+
+    def subscribe_msgs(self):
+        return [{"method": "subscribe", "subscription": {"type": "l2Book", "coin": "BTC"}},
+                {"method": "subscribe", "subscription": {"type": "trades", "coin": "BTC"}}]
+
+    @staticmethod
+    def _levels(lv):
+        return [[float(x["px"]), float(x["sz"])] for x in lv]
+
+    def handle(self, msg, now):
+        ch, d = msg.get("channel"), msg.get("data")
+        if ch == "l2Book" and isinstance(d, dict) and len(d.get("levels") or []) == 2:
+            self._book(now, self._levels(d["levels"][0]), self._levels(d["levels"][1]))
+        elif ch == "trades" and isinstance(d, list):
+            for t in d:   # side "B" = the aggressor bought, "A" = sold
+                self._add_trade("buy" if t.get("side") == "B" else "sell", float(t["sz"]), float(t["px"]))
+
+    async def run_rest_fallback(self, client: httpx.AsyncClient) -> None:
+        while True:
+            await asyncio.sleep(1.0)
+            now = time.time()
+            if now - self.last_ws_msg <= self.rest_after:
+                self._in_fallback = False
+                continue
+            try:
+                r = await client.post(self.rest_url, json={"type": "l2Book", "coin": "BTC"}, timeout=5)
+                r.raise_for_status()
+                lv = r.json()["levels"]
+                self._book(time.time(), self._levels(lv[0]), self._levels(lv[1]))
+                self.q.via = "rest"
+                self.last_rest_ok = time.time()
+                if not self._in_fallback:
+                    self._in_fallback = True
+                    self.on_event(self.name, "rest_fallback", "websocket quiet; polling REST")
+            except Exception as e:  # noqa: BLE001
+                log.debug("%s REST fallback failed: %r", self.name, e)
+
+    async def poll_funding(self, client: httpx.AsyncClient) -> None:
+        while True:
+            try:
+                r = await client.post(self.rest_url, json={"type": "metaAndAssetCtxs"}, timeout=10)
+                r.raise_for_status()
+                meta, ctxs = r.json()
+                i = next(i for i, u in enumerate(meta["universe"]) if u["name"] == "BTC")
+                c = ctxs[i]
+                self.funding = float(c["funding"])
+                self.open_interest = float(c["openInterest"])
+                self.mark = float(c["markPx"])
+                self.oracle = float(c["oraclePx"])
+            except Exception as e:  # noqa: BLE001
+                log.debug("hyperliquid funding failed: %r", e)
+            await asyncio.sleep(30)
+
+
+class OKXPerp(PerpFeed):
+    """OKX BTC-USDT perpetual swap (1 contract = 0.01 BTC). Optional second perp venue."""
+    name = "okx"
+    ws_url = "wss://ws.okx.com:8443/ws/v5/public"
+    rest_url = "https://www.okx.com/api/v5/market/ticker?instId=BTC-USDT-SWAP"
+    CT = 0.01
+
+    def subscribe_msgs(self):
+        return [{"op": "subscribe", "args": [{"channel": "books5", "instId": "BTC-USDT-SWAP"},
+                                             {"channel": "trades", "instId": "BTC-USDT-SWAP"}]}]
+
+    def handle(self, msg, now):
+        ch = (msg.get("arg") or {}).get("channel")
+        for d in msg.get("data") or []:
+            if ch == "books5":
+                lv = lambda side: [[float(x[0]), float(x[1]) * self.CT] for x in d.get(side) or []]
+                self._book(now, lv("bids"), lv("asks"))
+            elif ch == "trades":   # `side` is the taker side
+                self._add_trade(d["side"], float(d["sz"]) * self.CT, float(d["px"]))
+
+    def parse_rest(self, d):
+        t = d["data"][0]
+        return float(t["bidPx"]), float(t["askPx"]), float(t["last"])
+
+
+PERP_FEEDS = {"hyperliquid": Hyperliquid, "okx": OKXPerp}
+
+
 def composite(mids: dict[str, float]) -> dict | None:
     if not mids:
         return None
@@ -312,9 +430,10 @@ def composite(mids: dict[str, float]) -> dict | None:
 
 class FeedManager:
     def __init__(self, names, stale_after=10.0, rest_after=3.0, backoff_min=1.0, backoff_max=60.0,
-                 on_event: EventCB | None = None):
+                 on_event: EventCB | None = None, registry: dict | None = None):
+        reg = registry or FEEDS
         self.feeds: list[Feed] = [
-            FEEDS[n](stale_after, rest_after, backoff_min, backoff_max, on_event) for n in names
+            reg[n](stale_after, rest_after, backoff_min, backoff_max, on_event) for n in names if n in reg
         ]
         self._tasks: list[asyncio.Task] = []
         self._client: httpx.AsyncClient | None = None
@@ -324,6 +443,8 @@ class FeedManager:
         for f in self.feeds:
             self._tasks.append(asyncio.create_task(f.run_ws(), name=f"{f.name}-ws"))
             self._tasks.append(asyncio.create_task(f.run_rest_fallback(self._client), name=f"{f.name}-rest"))
+            if isinstance(f, PerpFeed):
+                self._tasks.append(asyncio.create_task(f.poll_funding(self._client), name=f"{f.name}-funding"))
 
     async def stop(self) -> None:
         for t in self._tasks:

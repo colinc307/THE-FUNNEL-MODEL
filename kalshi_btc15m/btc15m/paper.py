@@ -67,10 +67,13 @@ GRADE_ORDER = {"A": 3, "B": 2, "C": 1, "D": 0}
 
 
 class PaperBook:
-    def __init__(self, conn, strategies=DEFAULT_STRATEGIES, fee_coef: float = 0.07):
+    def __init__(self, conn, strategies=DEFAULT_STRATEGIES, fee_coef: float = 0.07, slippage: float = 0.0,
+                 min_edge: float | None = None):
         self.conn = conn
         self.strategies = strategies
         self.fee_coef = fee_coef
+        self.slippage = slippage
+        self.min_edge = min_edge     # every trade needs at least this expected profit after fees
         conn.executescript(PAPER_SCHEMA)
 
     def on_prediction(self, pred: dict, snap: dict) -> list[dict]:
@@ -102,7 +105,17 @@ class PaperBook:
             if best is None:
                 continue
             side, p_side, ask, edge, size = best
-            qty = min(st.contracts, size) if size else 0
+            if snap.get("book_json"):   # walk the recorded book for size, plus slippage
+                from .fills import taker_buy
+                px, qty = taker_buy(snap["book_json"], side, st.contracts, limit=st.max_price, slippage=self.slippage)
+                if px is None:
+                    continue
+                ask = px
+                edge = p_side - ask - fee_per_contract(ask, st.contracts, self.fee_coef)
+            else:
+                qty = min(st.contracts, size) if size else 0
+            if self.min_edge is not None and edge < self.min_edge:
+                continue
             if qty < 1:
                 continue
             qty = float(int(qty))

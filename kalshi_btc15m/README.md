@@ -281,3 +281,47 @@ The Candles & zones chart marks every graded setup where it fired: green ▲ und
 
 ### Round call
 The Round call card shows the window's INITIAL call (UP or DOWN, from the market-free model blend at the first prediction with 13+ min left; it never changes) with a confidence rating (HIGH ≥ 70%, MEDIUM ≥ 60%, LOW ≥ 55%, else COIN FLIP). Below it, "Now" updates every 5 s, saying whether the model got stronger, weaker or flipped, with a chart of P(UP) through the 15 minutes and a flip count. The track record shows how often the initial call was right over 7 days, by rating, against the final call and the Kalshi price's own first call.
+
+
+## Edge upgrades (perp futures, faster data, realistic fills, fee gate, new inputs)
+
+What changed, and how to read it on the dashboard's **Edge checks & inputs** card:
+
+1. **Perpetual futures feed.** The recorder also records the Hyperliquid BTC perp (and OKX as a
+   second venue; Binance and Bybit block US users) into `perp_ticks`: quotes, taker flow, book depth,
+   funding. Perps usually move before spot. Features: basis to spot, the perp's 10 s lead over spot,
+   1-min perp momentum, perp taker flow and book imbalance. Never used for the settlement proxy.
+2. **Faster Kalshi data.** Snapshots every 2 s (was 5 s), plus Kalshi's public trades on the active
+   market. With a Kalshi API key in `.env` (`BTC15M_KALSHI_KEY_ID`, `BTC15M_KALSHI_KEY_PATH`, see
+   `.env.example`) the book streams over the read-only websocket and snapshots run every 1 s.
+   `btc15m lag` measures how many seconds Kalshi takes to reprice after BTC moves
+   (reports/lag_report.md; also run by the daily cycle).
+3. **Realistic fills.** Paper trades and scalps walk the recorded book for size and pay 0.5c of
+   slippage per taker leg. Two MAKER scalps rest a bid (no fee) and only fill when public Kalshi
+   trades sell through it after the queue ahead, or the book moves through it; their take-profit
+   rests as an offer. The Scalps table shows how often resting bids actually filled.
+4. **Fee gate.** Every trade (signal, paper, scalps) needs expected profit of at least 1c per
+   contract after fees (`BTC15M_MIN_EDGE_AFTER_FEES`).
+5. **Implied volatility.** Deribit's DVOL index is recorded every minute and backfilled (90 days),
+   giving `iv_ratio` (realised vs implied vol) and `z_iv` (fair value using implied vol).
+6. **Event calendar.** FOMC decisions and CPI releases (btc15m/data/events.csv; add your own rows in
+   `data/events.csv`) give minutes to / since the next big event, whether it lands inside the window,
+   and whether US stocks are trading.
+7. **Polymarket.** The matching Polymarket 15-minute BTC Up/Down price is recorded; `poly_gap` is
+   how far it is from Kalshi.
+8. **Fewer strategies, with statistics.** Ten scalp strategies (was 12), each with profit per
+   contract and a 95% interval: PROVEN (whole interval above +1c), LOSING (whole interval below 0;
+   it stops trading after 200 trades), otherwise TESTING.
+9. **Disagreement bands.** `btc15m train` measures, out-of-sample, who was right when the
+   market-free model disagreed with the Kalshi price, by size of disagreement and time left
+   (reports/gate_report.md). In edge and model signal modes a BUY needs a band that has proven
+   profitable.
+10. **Feature gate.** New inputs are added in stages: each group is tested walk-forward with vs
+    without it, and only reaches the live models if it lowers log loss with the whole 95% interval
+    below zero. Perp and Polymarket need 300+ recorded windows first (about 3 days of recording).
+11. **Always on.** `btc15m serve` (Docker / Railway, see above) now runs the full daily cycle every
+    24 h. On Railway you can also deploy straight from GitHub: New Project, Deploy from GitHub repo,
+    pick THE-FUNNEL-MODEL, set the root directory to `kalshi_btc15m`, add a volume at `/data`.
+
+After pulling: `btc15m backfill --what dvol --days 90`, then `btc15m train`, and restart the
+recorder, predictor and web tabs.
