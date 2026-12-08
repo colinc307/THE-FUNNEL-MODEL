@@ -176,6 +176,26 @@ footer{color:var(--faint);font-size:12px;text-align:center;padding:0 20px 30px}
       shown value beyond the Kalshi price (checked live in <code>btc15m review</code>).</div>
   </section>
 
+  <!-- INITIAL CALL -->
+  <section class="card c4" aria-labelledby="h-call">
+    <h2 id="h-call">Round call <small>first call of the window · updates live</small></h2>
+    <div class="signal" id="icBox">
+      <div class="k muted" style="font-size:11px;letter-spacing:.08em">INITIAL CALL</div>
+      <div class="big" id="icDir">--</div>
+      <div class="sub" id="icSub">waiting for the first prediction of this window</div>
+    </div>
+    <div class="row" style="margin-top:10px"><span>Now</span><span class="num" id="icNow">--</span></div>
+    <div class="meter" style="margin:8px 0 4px;height:10px;border-radius:5px;background:var(--grid);position:relative;overflow:hidden">
+      <div id="icBar" style="position:absolute;top:0;bottom:0;left:50%;width:0;background:var(--up)"></div>
+      <div style="position:absolute;top:0;bottom:0;left:50%;width:1px;background:var(--faint)"></div>
+    </div>
+    <svg id="icPath" viewBox="0 0 300 90" preserveAspectRatio="none" style="width:100%;height:90px;display:block" aria-label="model P(UP) through the round"></svg>
+    <div class="row"><span>Changed its mind</span><span class="num" id="icFlips">--</span></div>
+    <div class="note" id="icHist" style="margin-top:6px"></div>
+    <div id="icDots" style="display:flex;gap:3px;flex-wrap:wrap;margin-top:6px"></div>
+    <div class="note">Call = market-free model blend P(UP) (not the Kalshi price). Confidence = how far it leans from 50%: HIGH ≥ 70%, MEDIUM ≥ 60%, LOW ≥ 55%, else COIN FLIP. The initial call is the first prediction with 13+ min left and never changes; "Now" moves every 5 s. Paper only.</div>
+  </section>
+
   <!-- GRADED SETUP -->
   <section class="card c4" aria-labelledby="h-setup">
     <h2 id="h-setup">Graded setup <small>A strongest · B · C weaker but likely</small></h2>
@@ -439,6 +459,8 @@ function render(){
   $('checks').innerHTML = (sig && sig.checks || []).map(c=>(c.gate ? `<li><span class="ic ${c.ok?'up':'down'}">${c.ok?'✓':'✗'}</span><span>${esc(c.name)}</span><span class="d">${esc(c.detail)}</span></li>`
           : `<li class="muted" title="shown for information; does not block a BUY"><span class="ic">i</span><span>${esc(c.name)}</span><span class="d">${esc(c.detail)}</span></li>`)).join('');
 
+  renderCall();
+
   // graded setup
   const GS=S.setup||{}, gdir=GS.direction, gg=GS.grade;
   $('gsAction').textContent = gg ? `${gg} · ${gdir==='LONG'?'▲ LONG (buy YES)':'▼ SHORT (buy NO)'}` : 'NO SETUP';
@@ -596,6 +618,45 @@ function niceTicks(lo,hi,n){ const span=hi-lo, step0=span/n, mag=Math.pow(10,Mat
 
 const P = {L:70, R:14, T:10};
 const PALETTE=['#3b82f6','#0aac23','#eb6263','#fbb315','#a78bfa','#22d3ee','#f472b6','#94a3b8'];
+function renderCall(){
+  const K=S.call||{}, i=K.initial, c=K.current, fmt=d=>d==='UP'?'▲ UP':'▼ DOWN';
+  const t=ts=>new Date(ts*1000).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:false});
+  if(i){
+    $('icDir').textContent=fmt(i.dir); $('icDir').className='big '+(i.dir==='UP'?'up':'down');
+    $('icBox').className='signal '+(i.dir==='UP'?'buyyes':'buyno');
+    $('icSub').textContent=`${pct(i.conf,0)} confidence · ${i.rating} · made ${t(i.ts)}${i.late?' (window already under way when the predictor started)':''}`;
+  } else { $('icDir').textContent='--'; $('icDir').className='big wait'; $('icBox').className='signal';
+    $('icSub').textContent='waiting for the first prediction of this window'; }
+  if(c){
+    const d=i?Math.round((c.conf-(c.dir===i.dir?i.conf:1-i.conf))*100):0;
+    const same=!i||c.dir===i.dir;
+    $('icNow').innerHTML=`<span class="${c.dir==='UP'?'up':'down'}">${fmt(c.dir)} ${pct(c.conf,0)}</span> · ${c.rating}`+
+      (i?` · <span class="${same?(d>=0?'up':'down'):'down'}">${same?(d>=0?'stronger +'+d:'weaker '+d)+' pts':'FLIPPED from '+i.dir}</span>`:'');
+    const bar=$('icBar'), w=Math.min(50,Math.abs(c.p_up-0.5)*100);
+    bar.style.width=w+'%'; bar.style.left=(c.p_up>=0.5?50:50-w)+'%'; bar.style.background=c.p_up>=0.5?C.up:C.down;
+  } else $('icNow').textContent='--';
+  $('icFlips').textContent = K.flips==null ? '--' : K.flips===0 ? 'no flips' : `${K.flips} flip${K.flips>1?'s':''}`;
+  // P(UP) path across the 15 minutes
+  const sv=$('icPath'), P=K.path||[];
+  if(P.length && K.open_ts){
+    const X=ts=>(ts-K.open_ts)/(K.close_ts-K.open_ts)*300, Y=p=>90-(p*90);
+    const pts=P.map(q=>`${X(q[0]).toFixed(1)},${Y(q[1]).toFixed(1)}`).join(' ');
+    const last=P[P.length-1];
+    sv.innerHTML=`<rect x="0" y="0" width="300" height="45" fill="rgba(10,172,35,.06)"/><rect x="0" y="45" width="300" height="45" fill="rgba(235,98,99,.06)"/>`+
+      `<line x1="0" y1="45" x2="300" y2="45" stroke="${C.faint}" stroke-dasharray="3 3"/>`+
+      [0.7,0.3].map(v=>`<line x1="0" y1="${Y(v)}" x2="300" y2="${Y(v)}" stroke="${C.grid}" stroke-dasharray="2 4"/>`).join('')+
+      `<polyline points="${pts}" fill="none" stroke="${C.blue}" stroke-width="1.6" vector-effect="non-scaling-stroke"/>`+
+      `<circle cx="${X(last[0])}" cy="${Y(last[1])}" r="2.5" fill="${last[1]>=0.5?C.up:C.down}"/>`+
+      `<text x="2" y="10" font-size="9" fill="${C.faint}">UP</text><text x="2" y="87" font-size="9" fill="${C.faint}">DOWN</text>`;
+  } else sv.innerHTML='';
+  // track record of the initial call
+  const H=S.calls||{}, br=H.by_rating||{}, r=(a)=>a&&a[0]?`${pct(a[1]/a[0],0)} (${a[0]})`:'–';
+  $('icHist').innerHTML = H.n ? `Initial call right <b>${pct(H.right/H.n,0)}</b> of ${H.n} windows (7 days) · `+
+      ['HIGH','MEDIUM','LOW','COIN FLIP'].filter(k=>br[k]).map(k=>`${k} ${r(br[k])}`).join(' · ')+
+      `<br>Final call (1 min left): ${r(H.final)} · Kalshi price's first call: ${r(H.market)}`
+    : 'Track record appears once windows with a full-length call have settled.';
+  $('icDots').innerHTML=(H.last||[]).map(x=>`<span title="${esc(x.ticker)}: ${x.dir} ${x.rating}" style="width:14px;height:14px;border-radius:3px;font-size:9px;line-height:14px;text-align:center;color:#fff;background:${x.right?C.up:C.down}">${x.dir==='UP'?'▲':'▼'}</span>`).join('');
+}
 function drawDaily(svgId, legId, series, label){
   const svg=$(svgId), W=svg.clientWidth||520, Hh=150, L=34, R=8, T=8, B=20;
   const names=Object.keys(series), days=[...new Set(names.flatMap(n=>series[n].map(p=>p[0])))].sort();

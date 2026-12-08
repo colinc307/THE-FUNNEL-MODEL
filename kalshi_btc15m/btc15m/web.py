@@ -48,6 +48,23 @@ def _row(r) -> dict | None:
     return None if r is None else {k: (_num(r[k]) if isinstance(r[k], float) else r[k]) for k in r.keys()}
 
 
+def rating(p: float | None) -> str:
+    """Confidence label for a P(UP): how far the model leans from 50/50."""
+    if p is None:
+        return "NO DATA"
+    c = max(p, 1 - p)
+    return "HIGH" if c >= 0.70 else "MEDIUM" if c >= 0.60 else "LOW" if c >= 0.55 else "COIN FLIP"
+
+
+def _p_call(r) -> float | None:
+    """The call uses the market-free model blend (p_model), falling back to the baseline."""
+    for k in ("p_model", "p_base"):
+        v = r[k] if k in r.keys() else None
+        if v is not None and math.isfinite(v):
+            return float(v)
+    return None
+
+
 def _lean(p: float | None) -> dict:
     if p is None:
         return {"dir": None, "label": "NO DATA", "p_up": None}
@@ -198,6 +215,7 @@ class StateBuilder:
             "candles": self.candles(now),
             "scoreboard": _stats.history(self.conn),
             "recent": recent,
+            "calls": self.call_history(now),
             "record": {
                 "windows_scored": n_live,
                 "by_grade": {r["grade"]: {"n": r["n"], "hit": r["hit"]} for r in grades},
@@ -209,6 +227,73 @@ class StateBuilder:
         }
         self._slow_ts = now
         return self._slow
+
+    # ----- the round's initial UP/DOWN call and how confidence moves -----
+    def call_now(self, market: dict | None) -> dict:
+        if not market:
+            return {}
+        rows = self.conn.execute("SELECT * FROM predictions WHERE ticker=? ORDER BY ts", (market["ticker"],)).fetchall()
+        path, dir_, flips, first = [], None, 0, None
+        for r in rows:
+            p = _p_call(r)
+            if p is None:
+                continue
+            if first is None:
+                first = (r, p)
+            d = "UP" if p >= 0.52 else "DOWN" if p <= 0.48 else dir_   # 2-pt band so noise isn't a flip
+            if dir_ and d != dir_:
+                flips += 1
+            dir_ = d or dir_
+            path.append([r["ts"], round(p, 4)])
+        if first is None:
+            return {"ticker": market["ticker"]}
+        if len(path) > 240:
+            step = len(path) / 240
+            path = [path[int(i * step)] for i in range(240)] + [path[-1]]
+        r0, p0 = first
+        p1 = path[-1][1]
+        call = lambda p: {"dir": "UP" if p >= 0.5 else "DOWN", "p_up": p, "conf": max(p, 1 - p), "rating": rating(p)}
+        return {"ticker": market["ticker"], "open_ts": market["open_ts"], "close_ts": market["close_ts"],
+                "initial": {**call(p0), "ts": r0["ts"], "secs_left": r0["secs_left"],
+                            "late": (r0["secs_left"] or 0) < 840},
+                "current": {**call(p1), "ts": path[-1][0]}, "flips": flips, "path": path}
+
+    def call_history(self, now: float, days: int = 7) -> dict:
+        """How the round's FIRST call has done on settled windows: overall, by confidence rating,
+        against the final call (~1 min before close) and against the Kalshi price's first call."""
+        rows = self.conn.execute(
+            "SELECT p.*, m.result FROM predictions p JOIN "
+            "(SELECT ticker, MIN(ts) ts FROM predictions WHERE ts > ? AND secs_left >= 780 GROUP BY ticker) f "
+            "USING(ticker, ts) JOIN markets m USING(ticker) WHERE m.result IN ('yes','no') ORDER BY p.ts",
+            (now - days * 86400,)).fetchall()
+        fin = {r["ticker"]: r for r in self.conn.execute(
+            "SELECT p.* FROM predictions p JOIN (SELECT ticker, MAX(ts) ts FROM predictions "
+            "WHERE ts > ? AND secs_left > 60 GROUP BY ticker) l USING(ticker, ts)", (now - days * 86400,))}
+        out = {"n": 0, "right": 0, "by_rating": {}, "final": [0, 0], "market": [0, 0], "last": []}
+        for r in rows:
+            p = _p_call(r)
+            if p is None:
+                continue
+            up = r["result"] == "yes"
+            ok = (p >= 0.5) == up
+            out["n"] += 1
+            out["right"] += ok
+            b = out["by_rating"].setdefault(rating(p), [0, 0])
+            b[0] += 1
+            b[1] += ok
+            f = fin.get(r["ticker"])
+            pf = _p_call(f) if f is not None else None
+            if pf is not None:
+                out["final"][0] += 1
+                out["final"][1] += (pf >= 0.5) == up
+            pm = r["p_market"]
+            if pm is not None:
+                out["market"][0] += 1
+                out["market"][1] += (pm >= 0.5) == up
+            out["last"].append({"ticker": r["ticker"], "dir": "UP" if p >= 0.5 else "DOWN", "rating": rating(p),
+                                "right": ok})
+        out["last"] = out["last"][-20:]
+        return out
 
     # ----- 1-minute candles for the zoomable chart -----
     def candles(self, now: float, hours: float = 6) -> dict:
@@ -396,7 +481,7 @@ class StateBuilder:
         return {
             "now": now, "paper_only": True, "market": market, "spot": spot, "feeds": self.feeds(now),
             "pressure": self.pressure(now, spot["price"] if spot else None), "tape": self.tape(now), "prediction": pred, "models": models, "lean": lean,
-            "signal": signal, "scalp": scalp, "setup": setup, "tail": tail, "flow_tail": flow_tail,
+            "signal": signal, "scalp": scalp, "setup": setup, "call": self.call_now(market), "tail": tail, "flow_tail": flow_tail,
             "rules": {k: v for k, v in self.s.__dict__.items() if k.startswith("signal_")},
             **slow,
         }

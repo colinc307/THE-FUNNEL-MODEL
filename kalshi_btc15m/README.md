@@ -277,3 +277,7 @@ tests/
 
 ### Graded setups on the candle chart
 The Candles & zones chart marks every graded setup where it fired: green ▲ under the candle for a LONG, red ▼ over it for a SHORT, labelled A/B/C (bigger = stronger). A ✓ / ✗ shows whether that 15-minute window then settled the setup's way; a blue ring marks the live setup right now. A mark is placed when a grade first appears in a window, upgrades, or fires again after 3+ minutes. Use the Setups buttons (All / B+ / A / Off) to filter, and hover a marker for details. The Graded setup card is unchanged.
+
+
+### Round call
+The Round call card shows the window's INITIAL call (UP or DOWN, from the market-free model blend at the first prediction with 13+ min left; it never changes) with a confidence rating (HIGH ≥ 70%, MEDIUM ≥ 60%, LOW ≥ 55%, else COIN FLIP). Below it, "Now" updates every 5 s, saying whether the model got stronger, weaker or flipped, with a chart of P(UP) through the 15 minutes and a flip count. The track record shows how often the initial call was right over 7 days, by rating, against the final call and the Kalshi price's own first call.

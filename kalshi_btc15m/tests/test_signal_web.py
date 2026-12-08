@@ -90,3 +90,26 @@ def test_setup_marks_on_chart(tmp_path):
     # first C, upgrade to A, first SHORT, and a LONG re-fire after a long silence
     assert got == [(100, "LONG", "C", True), (110, "LONG", "A", True), (120, "SHORT", "B", False),
                    (500, "LONG", "C", True)]
+
+
+def test_round_call_initial_current_flips_and_history(tmp_path):
+    import time as _t
+    from btc15m import db, web
+    s = Settings(db_path=str(tmp_path / "c.sqlite"))
+    conn = db.connect(s.db_path)
+    now = _t.time()
+    conn.execute("INSERT INTO markets (ticker, open_ts, close_ts, result) VALUES ('OLD', ?, ?, 'yes')", (now - 1800, now - 900))
+    conn.execute("INSERT INTO markets (ticker, open_ts, close_ts) VALUES ('NOW', ?, ?)", (now - 300, now + 600))
+    ins = "INSERT INTO predictions (ts, ticker, secs_left, p_model, p_market) VALUES (?, ?, ?, ?, ?)"
+    conn.execute(ins, (now - 1795, "OLD", 895, 0.66, 0.45))   # initial UP (MEDIUM) -> right; market said DOWN
+    conn.execute(ins, (now - 1000, "OLD", 100, 0.40, 0.45))   # final call DOWN -> wrong
+    for k, p in enumerate([0.72, 0.60, 0.45, 0.40, 0.58]):    # UP -> DOWN -> UP: 2 flips
+        conn.execute(ins, (now - 295 + k * 10, "NOW", 895 - k * 10, p, 0.5))
+    conn.commit()
+    b = web.StateBuilder(s, str(tmp_path / "models"))
+    c = b.call_now({"ticker": "NOW", "open_ts": now - 300, "close_ts": now + 600})
+    assert c["initial"]["dir"] == "UP" and c["initial"]["rating"] == "HIGH" and not c["initial"]["late"]
+    assert c["current"]["dir"] == "UP" and c["current"]["rating"] == "LOW" and c["flips"] == 2
+    h = b.call_history(now)
+    assert h["n"] == 1 and h["right"] == 1 and h["by_rating"] == {"MEDIUM": [1, 1]}
+    assert h["final"] == [1, 0] and h["market"] == [1, 0]
